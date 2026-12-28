@@ -1,0 +1,33 @@
+import { DEFAULT_DECK, parseDeck } from '../shared/robots.ts';
+import type { DeckEntry } from '../shared/robots.ts';
+import type { ModeId } from '../shared/modes.ts';
+import { isMode } from '../shared/modes.ts';
+import type { Quality } from './render/stage.ts';
+
+interface Saved { name: string; deck: DeckEntry[]; mode: ModeId; quality: Quality | null; volume: number; sens: number; invert: boolean; shake: boolean; tips: number }
+const KEY = 'colosos-v1';
+const NICK = ['Chatarrero', 'Fogonera', 'Soldador', 'Relojera', 'Calderero', 'Tornera', 'Hojalatero', 'Fundidora'];
+
+function load(): Saved {
+  const base: Saved = {
+    name: `${NICK[Math.floor(Math.random() * NICK.length)]} ${10 + Math.floor(Math.random() * 90)}`,
+    deck: DEFAULT_DECK.map((d) => ({ ...d })), mode: 'balizas', quality: null, volume: 0.7, sens: 1, invert: false, tips: 0,
+    shake: !matchMedia('(prefers-reduced-motion: reduce)').matches,
+  };
+  try {
+    const s = JSON.parse(localStorage.getItem(KEY) ?? '{}') as Partial<Saved>;
+    return {
+      ...base,
+      name: typeof s.name === 'string' && s.name.trim() ? s.name.slice(0, 16) : base.name,
+      deck: parseDeck(s.deck) ?? base.deck,
+      mode: isMode(s.mode) ? s.mode : base.mode,
+      quality: s.quality && ['baja', 'media', 'alta'].includes(s.quality) ? s.quality : null,
+      volume: typeof s.volume === 'number' ? Math.min(1, Math.max(0, s.volume)) : base.volume,
+      sens: typeof s.sens === 'number' ? Math.min(3, Math.max(0.2, s.sens)) : base.sens,
+      tips: typeof s.tips === 'number' ? s.tips : 0,
+      invert: s.invert === true, shake: typeof s.shake === 'boolean' ? s.shake : base.shake,
+    };
+  } catch { return base; }
+}
+export const store = load();
+export function save() { try { localStorage.setItem(KEY, JSON.stringify(store)); } catch { /* modo privado: se juega igual */ } }

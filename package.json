@@ -1,0 +1,32 @@
+{
+  "name": "colosos-de-cobre",
+  "version": "1.0.0",
+  "description": "Batallas de robots por equipos en el navegador.",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "dev": "node server/index.ts --dev",
+    "build": "vite build",
+    "start": "node server/index.ts",
+    "test": "node --test --test-timeout=60000 --test-force-exit tests/*.test.ts",
+    "typecheck": "tsc --noEmit",
+    "balance": "node scripts/balance.ts"
+  },
+  "dependencies": {
+    "ws": "^8.23.4"
+  },
+  "devDependencies": {
+    "@fontsource-variable/grenze-gotisch": "^5.3.1",
+    "@fontsource/alegreya-sans": "^5.3.1",
+    "@types/node": "^26.6.12",
+    "@types/three": "^0.188.0",
+    "@types/ws": "^8.18.2",
+    "playwright-core": "^1.66.1",
+    "three": "^0.188.0",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6"
+  }
+}
