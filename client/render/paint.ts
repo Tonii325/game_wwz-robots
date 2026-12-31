@@ -66,6 +66,9 @@ export interface PaintUniforms {
   uGhost: { value: number };
   uTint: { value: THREE.Color };
   uGlow: { value: number };
+  uTeam: { value: THREE.Color };
+  /** Hacia dónde empuja el viento a las telas, en el espacio del torso. */
+  uWind: { value: THREE.Vector3 };
 }
 /** Luz de contorno del ambiente. La cambia cada mapa y la comparten todos los materiales. */
 export const ambience = {
@@ -76,29 +79,46 @@ export const ambience = {
 
 export type PaintMaterial = THREE.MeshToonMaterial & { paint: PaintUniforms };
 
-export function paintMaterial(o: { scale?: number; world?: boolean; rim?: number; strokes?: number } = {}): PaintMaterial {
+export function paintMaterial(o: { scale?: number; world?: boolean; rim?: number; strokes?: number; robot?: boolean } = {}): PaintMaterial {
   ramp ??= rampTexture();
   const m = new THREE.MeshToonMaterial({ vertexColors: true, gradientMap: ramp }) as PaintMaterial;
   m.paint = {
     uFlash: { value: 0 }, uGhost: { value: 0 }, uTint: { value: new THREE.Color(0, 0, 0) }, uGlow: { value: 1 },
+    uTeam: { value: new THREE.Color(1, 1, 1) }, uWind: { value: new THREE.Vector3() },
   };
+  // Los robots además tienen metal, telas al viento y piezas con el color del equipo.
+  if (o.robot) m.defines = { ...m.defines, ROBOT: '' };
   const scale = (o.scale ?? 0.16).toFixed(3), rim = (o.rim ?? 0.5).toFixed(3), strokes = (o.strokes ?? 1).toFixed(3);
   m.onBeforeCompile = (s) => {
     Object.assign(s.uniforms, m.paint, ambience, { uBrush: { value: brushTexture() } });
     s.vertexShader = s.vertexShader
       .replace('#include <common>', `#include <common>
         attribute float aGlow;
+        #ifdef ROBOT
+        attribute vec3 aFx; varying vec2 vFx; uniform vec3 uWind; uniform float uTime;
+        #endif
         varying float vGlow; varying vec3 vPP; varying vec3 vPN; varying float vWY;`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>
         vGlow = aGlow; vPP = position; vPN = normal;
-        vWY = (modelMatrix * vec4(position, 1.0)).y;`);
+        vWY = (modelMatrix * vec4(position, 1.0)).y;
+        #ifdef ROBOT
+        vFx = aFx.xz;
+        float gust = 0.55 + length(uWind);
+        transformed += aFx.y * (uWind + gust * vec3(sin(uTime * 1.9 + position.y * 1.4 + position.z) * 0.07, sin(uTime * 2.3 + position.x * 1.3) * 0.04, sin(uTime * 2.7 + position.y * 1.7 + position.x) * 0.11));
+        #endif`);
     s.fragmentShader = s.fragmentShader
       .replace('#include <common>', `#include <common>
         uniform sampler2D uBrush; uniform float uFlash; uniform float uGhost; uniform vec3 uTint; uniform float uGlow;
         uniform vec3 uRim; uniform vec3 uShade; uniform float uTime;
         varying float vGlow; varying vec3 vPP; varying vec3 vPN; varying float vWY;
-        vec3 gBrush;`)
+        vec3 gBrush;
+        #ifdef ROBOT
+        varying vec2 vFx; uniform vec3 uTeam;
+        #endif`)
       .replace('#include <color_fragment>', `#include <color_fragment>
+        #ifdef ROBOT
+        diffuseColor.rgb *= mix(vec3(1.0), uTeam, vFx.y);
+        #endif
         vec3 bw = pow(abs(vPN), vec3(4.0)); bw /= bw.x + bw.y + bw.z + 1e-4;
         vec3 bp = vPP * ${scale};
         gBrush = texture2D(uBrush, bp.zy).rgb * bw.x + texture2D(uBrush, bp.xz).rgb * bw.y + texture2D(uBrush, bp.xy).rgb * bw.z;
@@ -116,13 +136,30 @@ export function paintMaterial(o: { scale?: number; world?: boolean; rim?: number
         normal = normalize(normal + (gBrush.gbr - 0.5) * vec3(0.55, 0.55, 0.3) * ${strokes});`)
       .replace('#include <opaque_fragment>', `
         float fr = 1.0 - clamp(dot(normal, normalize(vViewPosition)), 0.0, 1.0);
+        #ifdef ROBOT
+        // Metal pintado: cielo claro arriba, una línea oscura en el horizonte y reflejo tibio del piso.
+        vec3 vd = normalize(vViewPosition);
+        float ry = reflect(-vd, normal).y;
+        float lum = dot(outgoingLight, vec3(0.333)) / (dot(diffuseColor.rgb, vec3(0.333)) + 0.03);
+        float lit = clamp(lum * 0.75, 0.3, 1.25);
+        float env = 0.34 + 1.15 * smoothstep(0.12, 0.3, ry) - 0.55 * smoothstep(0.62, 0.8, ry) + 0.42 * (1.0 - smoothstep(-0.75, -0.3, ry));
+        outgoingLight = mix(outgoingLight, diffuseColor.rgb * env * lit * mix(vec3(1.0), uRim * 1.25, 0.35), min(0.85, vFx.x * 0.85));
+        // Toque de luz de esmalte, como el blanco que se pone al final.
+        float hit = smoothstep(0.955, 0.975, dot(normal, normalize(vec3(-0.35, 0.62, 0.7))));
+        outgoingLight += uRim * hit * lit * (0.1 + vFx.x * 0.55) * (1.0 - step(0.35, vGlow));
+        #endif
         outgoingLight += uRim * smoothstep(0.62, 0.86, fr) * ${rim} * (0.35 + diffuseColor.rgb);
+        #ifdef ROBOT
+        // Más contenido que en la ciudad: los ojos tienen que conservar su color.
+        outgoingLight += diffuseColor.rgb * vGlow * uGlow * 1.15;
+        #else
         outgoingLight += diffuseColor.rgb * vGlow * uGlow * 1.9;
+        #endif
         outgoingLight += uTint * (0.12 + smoothstep(0.35, 0.9, fr));
         outgoingLight = mix(outgoingLight, vec3(1.5, 1.35, 1.15), uFlash);
         #include <opaque_fragment>`);
   };
-  m.customProgramCacheKey = () => `paint${scale}${rim}${strokes}`;
+  m.customProgramCacheKey = () => `paint${scale}${rim}${strokes}${o.robot ? 'robot' : ''}`;
   return m;
 }
 
@@ -181,7 +218,7 @@ const tmpC = new THREE.Color(), tmpM = new THREE.Matrix4(), tmpQ = new THREE.Qua
 
 /** Junta piezas pintadas en una sola malla: una llamada de dibujo por hueso. */
 export class Sculpt {
-  private parts: THREE.BufferGeometry[] = [];
+  protected parts: THREE.BufferGeometry[] = [];
 
   add(geo: THREE.BufferGeometry, color: THREE.ColorRepresentation, o: PartOpts = {}): this {
     const g = geo.index ? geo.toNonIndexed() : geo;

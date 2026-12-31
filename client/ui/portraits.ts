@@ -1,4 +1,4 @@
-/** Retratos de los 12 robots, dibujados una vez al arrancar con el mismo motor del juego. */
+/** Retratos de los 12 robots, dibujados una vez al arrancar con el mismo motor del juego. De paso quedan listas sus mallas. */
 import * as THREE from 'three';
 import { ROBOTS } from '../../shared/robots.ts';
 import { RobotView } from '../render/robots.ts';
@@ -9,7 +9,7 @@ export const portraits: Record<string, string> = {};
 const BACK: Record<string, number> = { tanque: 0x47607a, explorador: 0x3d7a70, asalto: 0x8a4149, equilibrado: 0x8a7142 };
 
 export function makePortraits(stage: Stage) {
-  const S = 220, keep = stage.scene, cam = stage.camera;
+  const S = 256, keep = stage.scene, cam = stage.camera;
   stage.fixedSize(S, S);
   const fov = cam.fov;
   for (const r of ROBOTS) {
@@ -22,8 +22,9 @@ export function makePortraits(stage: Stage) {
     for (let i = 0; i < 50; i++) v.update(1 / 60, { x: 0, y: 0, z: 0, yaw: 0.5, vx: 0, vz: 0, air: false });
     cam.fov = 26;
     cam.updateProjectionMatrix();
-    const y = r.height * 0.6;
-    cam.position.set(0, y + 1.6, r.height * 1.95 + 1.5);
+    // Plano medio: manda la cara, no las piernas.
+    const y = r.height * 0.7;
+    cam.position.set(0, y + 0.9, r.height * 1.55 + 1.6);
     cam.lookAt(0, y, 0);
     cam.updateMatrixWorld();
     stage.scene = scene;

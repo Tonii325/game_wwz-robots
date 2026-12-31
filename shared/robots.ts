@@ -4,7 +4,7 @@ import { DECK_SIZE } from './constants.ts';
 
 export type Role = 'tanque' | 'explorador' | 'asalto' | 'equilibrado';
 
-/** Al sumar un robot acá, `npm run typecheck` avisa si le falta el cuerpo en client/render/robots.ts. */
+/** Al sumar un robot acá, `npm run typecheck` avisa si le falta el cuerpo en client/render/looks.ts. */
 export type RobotId =
   | 'bastion' | 'yunque' | 'caldera' | 'colibri' | 'espectro' | 'grillo'
   | 'estoque' | 'vigia' | 'tormenta' | 'nomada' | 'boticario' | 'pescador';

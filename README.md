@@ -44,6 +44,8 @@ Para jugar con gente de tu misma red, que entren a `http://TU-IP:3000`. Es posib
 
 **Robots**
 
+![Los 12 robots](docs/robots.jpg)
+
 | Rol | Robots | Para qué sirven |
 | --- | --- | --- |
 | Tanque | Bastión, Yunque, Caldera | Mucha vida, poco daño, lentos. Aguantan el frente |
@@ -97,7 +99,8 @@ El servidor decide todo: posiciones, disparos y daño. El cliente adelanta tu pr
 
 - **Balance:** los números están en `shared/robots.ts` y `shared/weapons.ts`. `power` multiplica el daño de todas las armas de un robot y es la perilla más cómoda.
 - **Cómo se ve y suena un arma:** `client/weaponFx.ts`. Para probarla, con `npm run dev` abrí http://localhost:3000/?prueba (o el botón "Campo de pruebas" del taller): dispara cada arma y deja oír por separado el disparo y el impacto. No existe en la versión publicada.
-- **Un robot nuevo:** agregalo en `shared/robots.ts` y dale un cuerpo en `client/render/robots.ts` (`npm run typecheck` avisa si falta). Aparece solo en el taller y en los mazos de los bots.
+- **Un robot nuevo:** agregalo en `shared/robots.ts` y dale un cuerpo en `client/render/looks.ts` (`npm run typecheck` avisa si falta). Aparece solo en el taller y en los mazos de los bots.
+- **Cómo se ve un robot:** su diseño está en `client/render/looks.ts`, las armas en `client/render/guns.ts` y las herramientas para esculpir en `client/render/forms.ts`. Para mirarlos sin jugar, con `npm run dev` abrí http://localhost:3000/dev/lamina.html. Con `?silueta` los ves a contraluz y con `?r=nomada&giro=3` uno solo de espaldas; las demás opciones están al principio de `client/dev/lamina.ts`.
 - **Un mapa nuevo:** se define la mitad en `shared/maps.ts` y la otra se refleja sola, así ningún equipo tiene ventaja. Su clima (cielo, luces, colores) va en `client/render/world.ts`.
 
 Después de tocar el balance, medilo. Este comando hace jugar a los bots entre sí y muestra cómo rinde cada robot:
