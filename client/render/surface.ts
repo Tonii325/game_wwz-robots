@@ -5,6 +5,7 @@
  */
 import * as THREE from 'three';
 import type { Box, MapDef } from '../../shared/maps.ts';
+import { rampHeight } from '../../shared/physics.ts';
 
 export interface Contact {
   /** Posición y normal en el mundo. */
@@ -82,6 +83,22 @@ export function hitWorld(map: MapDef, x: number, y: number, z: number, dir: THRE
     if (az < near && dir.z * Math.sign(z - b.z) < 0) { near = az; face = b; const s = Math.sign(z - b.z); c.n.set(0, 0, s); c.p.set(x, y, b.z + s * (b.d / 2 - deep)); }
   }
   c.room = 0;
+  // Las rampas no son cajas: tienen un plano inclinado arriba y costados que se afinan.
+  if (!face) for (const r of map.ramps) {
+    const ex = r.w / 2 - Math.abs(x - r.x), ez = r.d / 2 - Math.abs(z - r.z);
+    if (Math.min(ex, ez) < -0.3) continue;
+    const top = rampHeight(r, x, z);
+    if (Math.abs(y - top) < 0.3) {
+      const sx = (rampHeight(r, x + 0.1, z) - rampHeight(r, x - 0.1, z)) / 0.2, sz = (rampHeight(r, x, z + 0.1) - rampHeight(r, x, z - 0.1)) / 0.2;
+      c.n.set(-sx, 1, -sz).normalize(); c.p.set(x, top + 0.12, z); c.room = Math.max(0, Math.min(ex, ez));
+    } else if (y < top) {
+      if (ex < ez) { const s = Math.sign(x - r.x); c.n.set(s, 0, 0); c.p.set(r.x + s * (r.w / 2 + 0.04), y, z); }
+      else { const s = Math.sign(z - r.z); c.n.set(0, 0, s); c.p.set(x, y, r.z + s * (r.d / 2 + 0.04)); }
+      c.room = Math.min(top - y, y, Math.max(ex, ez));
+    } else continue;
+    c.lp.copy(c.p); c.ln.copy(c.n);
+    return null;
+  }
   if (!face) { if (y < 0.7) { c.p.y = 0.08; c.room = 99; } }
   else if (c.n.y) c.room = Math.min(face.w / 2 - Math.abs(x - face.x), face.d / 2 - Math.abs(z - face.z));
   else c.room = Math.min(c.n.x ? face.d / 2 - Math.abs(z - face.z) : face.w / 2 - Math.abs(x - face.x), face.h - y, y);
