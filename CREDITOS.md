@@ -14,6 +14,8 @@ Las grabaciones de `client/sonidos/` salen de bibliotecas **CC0** (dominio públ
 | `avispero-disparo-1` a `4` | Escopeta, llamarada y soplido, con un chasquido de AK-47 | Red Library y The Free Firearm Sound Library |
 | `avispero-motor-1` y `2` | Horno y soplido, en bucle | Red Library |
 | `avispero-explosion-1` a `4` | Explosiones cortas, con escopeta y un chasquido de AK-47 | Red Library y The Free Firearm Sound Library |
+| `canon-disparo-1` a `4` | Escopeta y Mosin Nagant más graves, con un chasquido de AK-47 | Red Library y The Free Firearm Sound Library |
+| `canon-explosion-1` a `4` | Explosiones, con un chasquido de AK-47 | Red Library y The Free Firearm Sound Library |
 | `explosivo-chapa-1` a `4` | Golpes de metal pesado | Red Library |
 | `explosivo-cascotes-1` a `3` | Golpes secos encadenados y caída de escombros | Red Library |
 

@@ -145,4 +145,26 @@ export const WEAPON_FX: Partial<Record<WeaponId, WeaponFx>> = {
       wall: { file: 'explosivo-cascotes', vol: 0.3, pitch: 0.1, swing: 0.2, voices: 3, gap: 0.08, layers: [{ noise: 'bandpass', q: 0.7, from: 1300, to: 500, len: 0.5, vol: 0.5 }] },
     },
   },
+  // Pesado y horizontal: un tiro que se abre al ras y tira cascotes.
+  canon: {
+    category: 'explosivo',
+    muzzle: { size: 4.4, life: 0.13, core: 0xfffbe2, mid: 0xffc04a, edge: 0xe0641c, lift: 1.2, light: 130 },
+    punch: 1, casing: false, kick: 2.2, breath: { to: 'costados', n: 6, size: 0.6 },
+    body: {
+      id: 'bala', size: 1.25, spin: 3,
+      jet: { length: 8, width: 0.24, min: 0.0026, glint: 0, core: 0xfff0b8, edge: 0xff9a2a, bright: 2.2 },
+      trail: { every: 2, size: 0.42, grow: 0.6, life: 0.34, stretch: 5.5, color: 0xd9c2a8, end: 0x5f5670 },
+    },
+    blast: {
+      shape: 'onda', radius: 3.3, lumps: 12, sparks: 14, debris: 9, scorch: 4.8, shake: 0.5,
+      flash: { size: 6.4, life: 0.11, core: 0xffffee, mid: 0xffd060, edge: 0xf07a1c, lift: 4 },
+      fire: { core: 0xfff3c0, mid: 0xffab36, edge: 0xc4501a, smoke: 0x8a7670 },
+    },
+    sound: {
+      shot: { file: 'canon-disparo', vol: 0.75, pitch: 0.05, swing: 0.08, voices: 4, gap: 0.05, layers: [{ tone: 'sine', from: 170, to: 36, len: 0.35, vol: 1.5 }, { noise: 'lowpass', from: 1700, to: 140, len: 0.3, vol: 1.3 }] },
+      blast: { file: 'canon-explosion', vol: 0.75, pitch: 0.07, swing: 0.12, voices: 4, gap: 0.05, layers: [{ noise: 'lowpass', from: 1700, to: 70, len: 0.8, vol: 1.4 }, { tone: 'sine', from: 105, to: 28, len: 0.7, vol: 1.3 }] },
+      robot: { file: 'explosivo-chapa', vol: 0.5, pitch: 0.1, swing: 0.12, voices: 3, gap: 0.06, layers: [{ tone: 'triangle', from: 360, to: 330, len: 0.35, vol: 0.5 }] },
+      wall: { file: 'explosivo-cascotes', vol: 0.42, pitch: 0.1, swing: 0.2, voices: 3, gap: 0.08, layers: [{ noise: 'bandpass', q: 0.7, from: 1200, to: 400, len: 0.6, vol: 0.6 }] },
+    },
+  },
 };
