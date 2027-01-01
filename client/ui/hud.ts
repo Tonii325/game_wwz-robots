@@ -380,9 +380,11 @@ export class Hud {
       g.fillStyle = INK; g.beginPath(); g.arc(x, y, 3.6, 0, 7); g.fill();
       g.fillStyle = BONE; g.beginPath(); g.arc(x, y, 2.1, 0, 7); g.fill();
       if (b.hitmark > 0) {
-        g.strokeStyle = `rgba(255,236,190,${b.hitmark})`; g.lineWidth = 2.6; g.beginPath();
-        for (const [sx, sy] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) { g.moveTo(x + sx * 7, y + sy * 7); g.lineTo(x + sx * 13, y + sy * 13); }
-        g.stroke();
+        // Cuatro cuñas que se abren de golpe y se cierran: confirman el acierto sin tapar.
+        const o = 6 + b.hitmark * 4, l = 5 + b.hitmark * 6, w = 1.1 + b.hitmark * 1.1;
+        g.globalAlpha = Math.min(1, b.hitmark * 1.6); g.fillStyle = '#ffecbe'; g.strokeStyle = INK; g.lineWidth = 2; g.beginPath();
+        for (const [sx, sy] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) { g.moveTo(x + sx * o, y + sy * o); g.lineTo(x + sx * (o + l + w), y + sy * (o + l - w)); g.lineTo(x + sx * (o + l - w), y + sy * (o + l + w)); g.closePath(); }
+        g.stroke(); g.fill(); g.globalAlpha = 1;
       }
       // De dónde vienen los golpes.
       for (const q of b.hurts) {

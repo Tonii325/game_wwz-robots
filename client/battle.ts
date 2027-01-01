@@ -10,7 +10,7 @@ import { ABILITIES, ROBOT_BY_ID } from '../shared/robots.ts';
 import type { AbilityId, RobotDef } from '../shared/robots.ts';
 import { WEAPONS } from '../shared/weapons.ts';
 import type { WeaponDef } from '../shared/weapons.ts';
-import { clearLine, moveAbility, newMover, stepMover, traceMap } from '../shared/physics.ts';
+import { clearLine, groundAt, moveAbility, newMover, stepMover, traceMap } from '../shared/physics.ts';
 import type { Mover } from '../shared/physics.ts';
 import * as P from '../shared/protocol.ts';
 import type { MatchState, ServerMsg, ShotEvt, SlotInfo, Snapshot, SpawnInfo } from '../shared/protocol.ts';
@@ -20,6 +20,7 @@ import { net } from './net.ts';
 import { Fx, domeMesh } from './render/fx.ts';
 import { RobotView } from './render/robots.ts';
 import type { Stage } from './render/stage.ts';
+import { hitRobot, hitWorld, newContact } from './render/surface.ts';
 import { TEAM, WorldView } from './render/world.ts';
 import { store } from './store.ts';
 import { WEAPON_FX } from './weaponFx.ts';
@@ -46,6 +47,7 @@ export interface Popup { to: number; amount: number; t: number; x: number; y: nu
 export interface SelfHud { ammo: [number, number]; reload: [number, number]; cooldown: number }
 
 const v1 = new THREE.Vector3(), v2 = new THREE.Vector3(), v3 = new THREE.Vector3();
+const touch = newContact();
 
 export class Battle {
   readonly mode: ModeDef;
@@ -85,6 +87,8 @@ export class Battle {
   /** Gatillo local: fogonazo y sonido salen en el acto, sin esperar la ida y vuelta. */
   private trig = [{ next: 0, owed: 0, mount: 0, at: 0 }, { next: 0, owed: 0, mount: 0, at: 0 }];
   private shake = 0;
+  /** Golpe seco de la cámara hacia atrás con cada tiro propio. Sólo se ve. */
+  private punch = 0;
   private camDist = 14;
   private look = new THREE.Vector3();
   private orbit = 0;
@@ -99,7 +103,11 @@ export class Battle {
     this.you = m.you; this.state = m.state; this.warmup = m.warmup;
     this.world = new WorldView(m.map, stage, this.mode.beacons);
     this.world.scene.add(this.fx.group);
-    this.fx.density = stage.quality === 'baja' ? 0.45 : stage.quality === 'media' ? 0.8 : 1;
+    this.fx.load(stage.fxLoad);
+    this.fx.shells.floor = (x, z, y) => groundAt(this.world.map, x, z, y);
+    this.fx.shells.onBounce = (x, y, z, first) => audio.casing({ x, y, z }, first);
+    // Las marcas se ubican con las piezas ya movidas en este cuadro.
+    this.world.scene.onBeforeRender = () => this.fx.marks.sync();
     this.setSlots(m.slots);
     stage.scene = this.world.scene;
     stage.camera.fov = 60; stage.camera.updateProjectionMatrix();
@@ -214,7 +222,7 @@ export class Battle {
     }
     if (s.self) this.reconcile(s.self);
     // Con la pestaña oculta no se dibuja nada: guardar efectos sólo juntaría trabajo para después.
-    if (document.hidden) { for (const p of this.shots.values()) this.drop(p); return; }
+    if (document.hidden) { audio.hush(); for (const p of this.shots.values()) this.drop(p); return; }
     for (const e of s.shots) this.addShot(e, s.shots);
     let ownHit = false;
     for (const h of s.hits) {
@@ -222,12 +230,29 @@ export class Battle {
       if (p) this.drop(p);
       if (p?.w.kind === 'rail') this.fx.beam(v1.set(p.ox, p.oy, p.oz), v2.set(h.x, h.y, h.z), p.w.color, 0.17, 0.35);
       const f = p && WEAPON_FX[p.w.id];
-      if (p && f && !p.ended) this.fx.tracers.finish(p.sx, p.sy, p.sz, h.x, h.y, h.z, f.tracer);
-      if (p) v3.set(p.vx, p.vy, p.vz).normalize(); else v3.set(0, -1, 0);
-      this.fx.impact(h.x, h.y, h.z, p?.w ?? null, h.robot, v3);
+      if (p && f) {
+        // Una pared frena la bala dibujada antes que la del servidor: ahí la dirección sale de su recorrido.
+        v3.set(p.vx, p.vy, p.vz);
+        if (v3.lengthSq() < 1) v3.set(h.x - p.sx, h.y - p.sy, h.z - p.sz);
+        v3.normalize();
+        const u = h.robot ? this.victim(p, h, s) : undefined;
+        if (u && hitRobot(u.view.pieces, v1.set(h.x, h.y, h.z).add(this.lagOf(u, v2)), v3, touch)) u.view.struck(v3, 0.22);
+        else hitWorld(this.world.map, h.x, h.y, h.z, v3, touch);
+        const { x, y, z } = touch.p, owner = touch.piece ? u!.view : null;
+        if (f.tracer && !p.ended) this.fx.tracers.finish(p.sx, p.sy, p.sz, x, y, z, f.tracer);
+        if (f.impact) this.fx.bulletHit(touch, v3, f.impact, owner);
+        if (f.blast) {
+          this.fx.blast(touch, v3, f.blast, owner, groundAt(this.world.map, x, z, y));
+          this.addShake(f.blast.shake * clamp(1 - this.distTo(h) / 60, 0, 1));
+          // La onda empuja a todos los que están cerca. Es sólo un vaivén del torso.
+          for (const o of this.units.values()) {
+            const dx = o.x - x, dz = o.z - z, d = Math.hypot(dx, dz) || 1, reach = p.w.splash + o.def.radius;
+            if (d < reach && o.view.root.visible) o.view.struck({ x: dx / d, z: dz / d }, f.blast.shake * 1.7 * (1 - (d / reach) * 0.6));
+          }
+        }
+      } else this.fx.impact(h.x, h.y, h.z, p?.w ?? null, h.robot);
       if (p) audio.impact(p.w, h, h.robot, mine);
       if (f && mine && h.robot) ownHit = true;
-      if (p?.w.splash) { this.addShake(clamp(0.35 - this.distTo(h) / 70, 0, 0.3)); }
     }
     for (const d of s.dmg) {
       const u = this.units.get(d.to);
@@ -250,6 +275,24 @@ export class Battle {
         this.addShake(Math.min(0.4, k * 5));
       }
     }
+  }
+
+  /** A quién le pegó un tiro: el protocolo no lo dice, pero sale de la distancia a cada robot. */
+  private victim(p: Shot, h: P.HitEvt, s: Snapshot): Unit | undefined {
+    let best: Unit | undefined, low = 4;
+    const team = this.slots.get(p.owner)?.team;
+    for (const r of s.robots) {
+      const u = this.units.get(r.i);
+      if (!u || this.slots.get(r.i)?.team === team || h.y < r.y - 1 || h.y > r.y + u.def.height + 1) continue;
+      const d = Math.abs(Math.hypot(h.x - r.x, h.z - r.z) - u.def.radius);
+      if (d < low) { low = d; best = u; }
+    }
+    return best;
+  }
+  /** Diferencia entre dónde se ve un robot y dónde lo tiene el servidor. */
+  private lagOf(u: Unit, out: THREE.Vector3): THREE.Vector3 {
+    const q = u.samples[u.samples.length - 1];
+    return q ? out.set(u.x - q.x, u.y - q.y, u.z - q.z) : out.set(0, 0, 0);
   }
 
   private reconcile(s: P.SelfSnap) {
@@ -303,7 +346,7 @@ export class Battle {
           this.flash(u, e.group, e.mount, w, v2.set(e.vx, e.vy, e.vz));
         }
       }
-    } else if (e.special) audio.shot(w, u, u.own);
+    } else if (e.special) audio.shot(w, u, u.own, u.i);
     const keep = w.kind === 'rail';
     const old = this.shots.get(e.id);
     if (old) this.drop(old);
@@ -319,10 +362,18 @@ export class Battle {
   /** Lo que se ve y se oye al disparar: retroceso, fogonazo, sonido y sacudida. */
   private flash(u: Unit, group: number, mount: number, w: WeaponDef, vel: THREE.Vector3) {
     u.view.muzzleOf(group, mount, v1);
-    u.view.kick(group, mount);
     if (w.kind === 'flame') this.fx.flame(v1.x, v1.y, v1.z, vel.x, vel.y, vel.z, w.range / w.speed);
-    this.fx.muzzle(v1, w, vel.normalize());
-    audio.shot(w, u, u.own);
+    this.fx.muzzle(v1, w, vel.normalize(), u.own);
+    audio.shot(w, u, u.own, u.i);
+    const f = WEAPON_FX[w.id];
+    u.view.kick(group, mount, f?.kick);
+    const g = f?.casing ? u.view.gunAt(group, mount) : undefined;
+    if (f) { u.view.lightUp(v1, f.muzzle.mid, store.flashes); if (u.own) this.punch = Math.min(1, this.punch + f.punch); }
+    if (g) {
+      // Las vainas salen por el costado de afuera y heredan la marcha del robot.
+      const k = Math.sign(g.node.position.x) || 1, q = k * (4.5 + Math.random() * 3), cs = Math.cos(u.yaw), sn = Math.sin(u.yaw), b = -1.5 - Math.random() * 2;
+      this.fx.casing(g.node.localToWorld(v2.set(k * 0.34, 0.2, 0.1)), cs * q + sn * b + u.vx, 5 + Math.random() * 3.5, -sn * q + cs * b + u.vz, u.own);
+    }
     if (u.own && ['shell', 'rail', 'pellet', 'arc'].includes(w.kind)) this.addShake(0.13);
   }
   /** Repite la cadencia del servidor para mostrar el disparo propio sin esperar la respuesta. */
@@ -414,7 +465,7 @@ export class Battle {
   }
 
   /* ---------------- Cuadro a cuadro ---------------- */
-  addShake(k: number) { if (store.shake) this.shake = Math.min(1, this.shake + k); }
+  addShake(k: number) { this.shake = Math.min(1, this.shake + k * store.shake); }
 
   update(dt: number, time: number) {
     if (this.warmup > 0) this.warmup = Math.max(0, this.warmup - dt);
@@ -428,6 +479,7 @@ export class Battle {
     this.lock(dt);
     this.moveUnits(dt);
     this.moveShots(dt);
+    this.fx.load(this.stage.fxLoad); this.fx.flashes.power = store.flashes;
     this.fx.eye.copy(this.stage.camera.position);
     this.fx.update(dt);
     this.camera(dt, time);
@@ -502,6 +554,10 @@ export class Battle {
     // El robot propio también se trasluce si una pared empuja la cámara contra él: si no, tapa la pantalla.
     const ghost = Math.max(f & P.F_STEALTH ? 0.62 : 0, u.own ? clamp((0.5 - this.camDist) * 3, 0, 0.72) : 0);
     m.uGhost.value += (ghost - m.uGhost.value) * Math.min(1, dt * 8);
+    u.view.faded = m.uGhost.value > 0.25;
+    for (const g of u.view.guns) if (g.heat > 0.3 && g.idle > 0.12 && Math.random() < dt * 22 * g.heat * this.fx.density && this.distTo(u) < 60) {
+      g.node.localToWorld(v1.copy(g.muzzle)); this.fx.barrelSmoke(v1.x, v1.y, v1.z, g.heat);
+    }
     const c = m.uTint.value;
     if (f & P.F_PROTECTED) c.setRGB(0.5, 0.75, 0.9).multiplyScalar(0.6 + 0.4 * Math.sin(now * 9));
     else if (f & P.F_CORAZA) c.setRGB(0.95, 0.55, 0.15);
@@ -547,7 +603,8 @@ export class Battle {
       if (p.age > 5) { this.drop(p); continue; }
       const wall = traceMap(this.world.map, p.x, p.y, p.z, nx, ny, nz) <= 1;
       if (wall || p.left <= 0) {
-        if (look && !p.ended) { p.ended = true; const k = Math.exp(-p.age * 9); this.fx.tracers.finish(p.sx, p.sy, p.sz, p.x + p.ox * k, p.y + p.oy * k, p.z + p.oz * k, look.tracer); }
+        if (look?.tracer && !p.ended) { const k = Math.exp(-p.age * 9); this.fx.tracers.finish(p.sx, p.sy, p.sz, p.x + p.ox * k, p.y + p.oy * k, p.z + p.oz * k, look.tracer); }
+        p.ended = true;
         if (w.kind === 'rail' && p.left <= 0) { this.fx.beam(v1.set(p.ox, p.oy, p.oz), v2.set(p.x, p.y, p.z), w.color, 0.12, 0.3); this.drop(p); }
         else if (p.left <= 0 || p.age > 1) this.drop(p);
         if (wall) { p.vx = p.vy = p.vz = 0; p.target = NO_TARGET; p.left -= dt * 40; }
@@ -557,10 +614,13 @@ export class Battle {
       if (w.kind === 'rail') continue;
       // Sale de la boca del cañón y se acomoda a la trayectoria real.
       const k = Math.exp(-p.age * 9), x = nx + p.ox * k, y = ny + p.oy * k, z = nz + p.oz * k;
-      if (look) { if (!p.ended) this.fx.tracers.draw(p.sx, p.sy, p.sz, x, y, z, look.tracer); continue; }
-      if (p.vx || p.vz) this.fx.streak(x, y, z, p.vx, p.vy, p.vz, w);
-      p.puff += dt;
-      if (p.puff > 0.045 && (w.kind === 'rocket' || w.kind === 'arc' || w.kind === 'shell')) { p.puff = 0; this.fx.trail(x, y, z, w); }
+      if (p.ended) continue;
+      if (look?.tracer) this.fx.tracers.draw(p.sx, p.sy, p.sz, x, y, z, look.tracer);
+      if (look?.body) {
+        p.puff = this.fx.missile(look.body, x, y, z, p.vx, p.vy, p.vz, p.age, p.puff + Math.hypot(p.vx, p.vy, p.vz) * dt);
+        audio.fly(p.id, w, x, y, z, p.vx, p.vy, p.vz);
+      }
+      if (!look && (p.vx || p.vz)) this.fx.streak(x, y, z, p.vx, p.vy, p.vz, w);
     }
   }
   private camera(dt: number, time: number) {
@@ -591,6 +651,11 @@ export class Battle {
     this.camDist = dist < this.camDist ? dist : lerp(this.camDist, dist, Math.min(1, dt * 4));
     const d = Math.min(1, this.camDist);
     cam.position.set(lerp(px, bx, d), lerp(py, by, d) + (1 - d) * 1.8, lerp(pz, bz, d));
+    if (this.punch > 0.001) {
+      const s = this.punch * 0.16 * store.shake;
+      cam.position.x -= fx * s; cam.position.y -= fy * s - s * 0.25; cam.position.z -= fz * s;
+      this.punch *= Math.exp(-dt * 20);
+    }
     if (this.shake > 0.001) {
       const s = this.shake * this.shake * 1.1;
       cam.position.x += Math.sin(time * 61) * s; cam.position.y += Math.sin(time * 73 + 1) * s; cam.position.z += Math.cos(time * 67) * s;
@@ -601,7 +666,7 @@ export class Battle {
     const fov = 60 + clamp((speed - 14) * 0.55, 0, 14);
     if (Math.abs(cam.fov - fov) > 0.05) { cam.fov += (fov - cam.fov) * Math.min(1, dt * 7); cam.updateProjectionMatrix(); }
     cam.updateMatrixWorld();
-    audio.listen(cam.position.x, cam.position.z, yaw);
+    audio.listen(cam.position.x, cam.position.y, cam.position.z, yaw);
   }
   /** Sin robots propios: la cámara deja a quien te destruyó y sigue a un compañero. */
   spectate() { this.killer = -1; }
@@ -612,7 +677,7 @@ export class Battle {
   }
   dispose() {
     for (const i of [...this.units.keys()]) this.remove(i);
-    this.fx.dispose();
+    this.fx.dispose(); audio.hush();
     this.world.dispose();
     const g = this.stage.grade.uniforms;
     g.hurt.value = 0; g.gray.value = 0;

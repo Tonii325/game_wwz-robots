@@ -69,6 +69,13 @@ export interface PaintUniforms {
   uTeam: { value: THREE.Color };
   /** Hacia dónde empuja el viento a las telas, en el espacio del torso. */
   uWind: { value: THREE.Vector3 };
+  /** Último fogonazo: boca en el mundo y fuerza, y su color. Ilumina el robot sin gastar una luz. */
+  uMuzzle: { value: THREE.Vector4 };
+  uMuzzleColor: { value: THREE.Color };
+  /** Caño al rojo, de 0 a 1. Sólo lo muestran las piezas marcadas con `heatable`. */
+  uHeat: { value: number };
+  /** Hombro izquierdo y cuánto empuja el retroceso a cada brazo. Sólo en materiales con `arms`. */
+  uHand: { value: THREE.Vector3 }; uArmL: { value: THREE.Vector3 }; uArmR: { value: THREE.Vector3 };
 }
 /** Luz de contorno del ambiente. La cambia cada mapa y la comparten todos los materiales. */
 export const ambience = {
@@ -77,17 +84,31 @@ export const ambience = {
   uTime: { value: 0 },
 };
 
+/**
+ * Marca una pieza como caño que se calienta. Usa el canal de las telas en negativo: así el caño
+ * comparte material con el robot y no obliga a la placa a cambiar de estado por cada arma.
+ */
+export function heatable(g: THREE.BufferGeometry) {
+  const a = g.attributes.aFx;
+  for (let i = 0; i < a.count; i++) a.setY(i, -1);
+  return g;
+}
+
 export type PaintMaterial = THREE.MeshToonMaterial & { paint: PaintUniforms };
 
-export function paintMaterial(o: { scale?: number; world?: boolean; rim?: number; strokes?: number; robot?: boolean } = {}): PaintMaterial {
+export function paintMaterial(o: { scale?: number; world?: boolean; rim?: number; strokes?: number; robot?: boolean; arms?: boolean; share?: PaintUniforms } = {}): PaintMaterial {
   ramp ??= rampTexture();
   const m = new THREE.MeshToonMaterial({ vertexColors: true, gradientMap: ramp }) as PaintMaterial;
   m.paint = {
     uFlash: { value: 0 }, uGhost: { value: 0 }, uTint: { value: new THREE.Color(0, 0, 0) }, uGlow: { value: 1 },
     uTeam: { value: new THREE.Color(1, 1, 1) }, uWind: { value: new THREE.Vector3() },
+    uMuzzle: { value: new THREE.Vector4() }, uMuzzleColor: { value: new THREE.Color() }, uHeat: { value: 0 },
+    uHand: { value: new THREE.Vector3() }, uArmL: { value: new THREE.Vector3() }, uArmR: { value: new THREE.Vector3() },
+    // Las piezas con material aparte siguen los mismos estados que el resto del robot.
+    ...o.share,
   };
   // Los robots además tienen metal, telas al viento y piezas con el color del equipo.
-  if (o.robot) m.defines = { ...m.defines, ROBOT: '' };
+  if (o.robot) m.defines = { ...m.defines, ROBOT: '', ...(o.arms && { ARMS: '' }) };
   const scale = (o.scale ?? 0.16).toFixed(3), rim = (o.rim ?? 0.5).toFixed(3), strokes = (o.strokes ?? 1).toFixed(3);
   m.onBeforeCompile = (s) => {
     Object.assign(s.uniforms, m.paint, ambience, { uBrush: { value: brushTexture() } });
@@ -95,16 +116,22 @@ export function paintMaterial(o: { scale?: number; world?: boolean; rim?: number
       .replace('#include <common>', `#include <common>
         attribute float aGlow;
         #ifdef ROBOT
-        attribute vec3 aFx; varying vec2 vFx; uniform vec3 uWind; uniform float uTime;
+        attribute vec3 aFx; varying vec2 vFx; varying float vHeat; uniform vec3 uWind; uniform float uTime, uHeat;
+        #endif
+        #ifdef ARMS
+        uniform vec3 uHand, uArmL, uArmR;
         #endif
         varying float vGlow; varying vec3 vPP; varying vec3 vPN; varying float vWY;`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>
         vGlow = aGlow; vPP = position; vPN = normal;
         vWY = (modelMatrix * vec4(position, 1.0)).y;
         #ifdef ROBOT
-        vFx = aFx.xz;
+        vFx = aFx.xz; vHeat = aFx.y < -0.5 ? uHeat : 0.0;
         float gust = 0.55 + length(uWind);
-        transformed += aFx.y * (uWind + gust * vec3(sin(uTime * 1.9 + position.y * 1.4 + position.z) * 0.07, sin(uTime * 2.3 + position.x * 1.3) * 0.04, sin(uTime * 2.7 + position.y * 1.7 + position.x) * 0.11));
+        transformed += max(aFx.y, 0.0) * (uWind + gust * vec3(sin(uTime * 1.9 + position.y * 1.4 + position.z) * 0.07, sin(uTime * 2.3 + position.x * 1.3) * 0.04, sin(uTime * 2.7 + position.y * 1.7 + position.x) * 0.11));
+        #endif
+        #ifdef ARMS
+        transformed += uArmL * (1.0 - smoothstep(0.5, 1.9, distance(position, uHand))) + uArmR * (1.0 - smoothstep(0.5, 1.9, distance(position, vec3(-uHand.x, uHand.yz))));
         #endif`);
     s.fragmentShader = s.fragmentShader
       .replace('#include <common>', `#include <common>
@@ -113,7 +140,7 @@ export function paintMaterial(o: { scale?: number; world?: boolean; rim?: number
         varying float vGlow; varying vec3 vPP; varying vec3 vPN; varying float vWY;
         vec3 gBrush;
         #ifdef ROBOT
-        varying vec2 vFx; uniform vec3 uTeam;
+        varying vec2 vFx; varying float vHeat; uniform vec3 uTeam; uniform vec4 uMuzzle; uniform vec3 uMuzzleColor;
         #endif`)
       .replace('#include <color_fragment>', `#include <color_fragment>
         #ifdef ROBOT
@@ -147,6 +174,17 @@ export function paintMaterial(o: { scale?: number; world?: boolean; rim?: number
         // Toque de luz de esmalte, como el blanco que se pone al final.
         float hit = smoothstep(0.955, 0.975, dot(normal, normalize(vec3(-0.35, 0.62, 0.7))));
         outgoingLight += uRim * hit * lit * (0.1 + vFx.x * 0.55) * (1.0 - step(0.35, vGlow));
+        if (uMuzzle.w > 0.01) {
+          // El fogonazo ilumina por manchas planas, como el resto de la luz.
+          vec3 ld = (viewMatrix * vec4(uMuzzle.xyz, 1.0)).xyz + vViewPosition; float dd = length(ld);
+          float mk = (1.0 - smoothstep(0.6, 5.5, dd)) * (0.35 + 0.65 * max(0.0, dot(normal, ld / dd)));
+          outgoingLight += (diffuseColor.rgb + 0.05) * uMuzzleColor * uMuzzle.w * floor(mk * 4.0 + 0.45 + (gBrush.r - 0.5) * 0.9) * 0.25;
+        }
+        if (vHeat > 0.01) {
+        float heat = clamp(vHeat * smoothstep(-0.25, 0.95, vPP.z) * 1.25 + (gBrush.g - 0.5) * 0.3 * vHeat, 0.0, 1.0);
+        vec3 ember = heat < 0.55 ? mix(vec3(0.3, 0.015, 0.01), vec3(0.85, 0.07, 0.02), heat / 0.55) : mix(vec3(0.85, 0.07, 0.02), vec3(1.3, 0.17, 0.03), (heat - 0.55) / 0.45);
+        outgoingLight = mix(outgoingLight, ember * (0.45 + lit * 0.6) * (0.75 + gBrush.r * 0.5), smoothstep(0.08, 0.45, heat));
+        }
         #endif
         outgoingLight += uRim * smoothstep(0.62, 0.86, fr) * ${rim} * (0.35 + diffuseColor.rgb);
         #ifdef ROBOT
@@ -159,7 +197,7 @@ export function paintMaterial(o: { scale?: number; world?: boolean; rim?: number
         outgoingLight = mix(outgoingLight, vec3(1.5, 1.35, 1.15), uFlash);
         #include <opaque_fragment>`);
   };
-  m.customProgramCacheKey = () => `paint${scale}${rim}${strokes}${o.robot ? 'robot' : ''}`;
+  m.customProgramCacheKey = () => `paint${scale}${rim}${strokes}${o.robot ? 'robot' : ''}${o.arms ? 'brazos' : ''}`;
   return m;
 }
 

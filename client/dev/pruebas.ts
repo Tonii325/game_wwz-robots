@@ -6,7 +6,7 @@
 import { World } from '../../server/world.ts';
 import type { Slot } from '../../server/world.ts';
 import { DT, NO_TARGET } from '../../shared/constants.ts';
-import { BTN_ABILITY, decodeSnapshot, encodeSnapshot } from '../../shared/protocol.ts';
+import { decodeSnapshot, encodeSnapshot } from '../../shared/protocol.ts';
 import type { ClientMsg } from '../../shared/protocol.ts';
 import { ROBOTS } from '../../shared/robots.ts';
 import type { DeckEntry } from '../../shared/robots.ts';
@@ -16,10 +16,11 @@ import { audio } from '../audio.ts';
 import type { Battle } from '../battle.ts';
 import type { Input } from '../input.ts';
 import type { Net } from '../net.ts';
+import type { Stage } from '../render/stage.ts';
 import { h } from '../ui/dom.ts';
 import { WEAPON_FX } from '../weaponFx.ts';
 
-interface Ctx { input: Input; net: Net; readonly battle: Battle | null }
+interface Ctx { stage: Stage; input: Input; net: Net; readonly battle: Battle | null }
 const IDS = Object.keys(WEAPONS) as WeaponId[];
 const LISTEN = { todo: 'Todo', disparo: 'Sólo disparos', impacto: 'Sólo impactos' } as const;
 const DISTANCES = [12, 25, 38, 50];
@@ -50,7 +51,7 @@ export function installRange(ctx: Ctx) {
   const real = { send: net.send, input: net.input, buttons: input.buttons, release: input.onRelease };
   let world: World | null = null, timer = 0, raf = 0;
   let weapon: WeaponId = 'repetidora', group: 0 | 1 = 0, dist = 38;
-  let auto = false, enemy = false, target = true, crowd = false;
+  let auto = false, enemy = false, target = true, crowd = false, stroll = false;
   const panel = h('section', { class: 'pruebas oculto', 'aria-label': 'Campo de pruebas' });
   const meter = h('output', {});
   const open = h('button', { class: 'chico pruebas-abrir', onclick: () => start() }, 'Campo de pruebas');
@@ -88,6 +89,11 @@ export function installRange(ctx: Ctx) {
     const w = world!;
     w.time = 60;
     for (const s of w.slots) if (s.robot) s.robot.hp = s.robot.def.hp;
+    if (stroll && w.slots[1].robot) {
+      // Va y viene frente a vos sin salirse de la calle.
+      const i = w.slots[1].input, m = w.slots[1].robot.m, go = (d: number) => Math.max(-1, Math.min(1, d / 2));
+      i.mx = go(LANE + Math.sin(w.tick / 40) * 6 - m.x); i.mz = go(FROM + dist + Math.cos(w.tick / 27) * 3 - m.z);
+    }
     w.step();
     for (const e of w.events) net.onMessage(e);
     net.onSnapshot(decodeSnapshot(encodeSnapshot(w.snapshotFor(0)).buffer as ArrayBuffer));
@@ -100,8 +106,8 @@ export function installRange(ctx: Ctx) {
     w.repairAt.fill(Infinity);
     net.send = (m: ClientMsg) => { if (m.t === 'leave') stop(); };
     net.input = (i) => w.queueInput(0, i);
-    // Cualquiera de los dos botones dispara el arma elegida.
-    input.buttons = () => { const b = real.buttons.call(input); return (b & 3 || auto ? 1 << group : 0) | (b & BTN_ABILITY); };
+    // Cada botón dispara su arma, como en una partida. El fuego continuo usa la elegida en el panel.
+    input.buttons = () => { const b = real.buttons.call(input); return b | (auto ? 1 << group : 0); };
     // Escape suelta el mouse para usar el panel. Apretándolo otra vez se abren las opciones.
     input.onRelease = () => {};
     arrange();
@@ -119,7 +125,7 @@ export function installRange(ctx: Ctx) {
       raf = requestAnimationFrame(count);
       frames++;
       if (now - since < 500) return;
-      meter.textContent = `${Math.round((frames * 1000) / (now - since))} FPS, ${audio.playing} sonidos de armas a la vez`;
+      meter.textContent = `${Math.round((frames * 1000) / (now - since))} FPS, ${ctx.stage.renderer.info.render.calls} draw calls, ${audio.playing} sonidos`;
       frames = 0; since = now;
     };
     raf = requestAnimationFrame(count);
@@ -129,7 +135,7 @@ export function installRange(ctx: Ctx) {
   }
   function stop() {
     clearInterval(timer); cancelAnimationFrame(raf); removeEventListener('keydown', onKey);
-    world = null; auto = enemy = crowd = false; target = true; audio.only = 'todo';
+    world = null; auto = enemy = crowd = stroll = false; target = true; audio.only = 'todo';
     // Eran métodos de la clase: al borrar los reemplazos vuelven los originales.
     delete (net as Partial<Net>).send; delete (net as Partial<Net>).input; delete (input as Partial<Input>).buttons;
     input.onRelease = real.release;
@@ -149,6 +155,7 @@ export function installRange(ctx: Ctx) {
   const actions: Record<string, () => void> = {
     KeyZ: () => listen('disparo'), KeyX: () => listen('robot'), KeyC: () => listen('pared'), KeyO: cycleListen,
     KeyF: () => { auto = !auto; draw(); }, KeyV: () => { enemy = !enemy; rearm(); }, KeyB: () => { crowd = !crowd; rearm(); }, KeyT: () => { target = !target; rearm(); },
+    KeyM: () => { stroll = !stroll; rearm(); },
     KeyG: () => { dist = DISTANCES[(DISTANCES.indexOf(dist) + 1) % DISTANCES.length]; rearm(); },
   };
   function pick(id: WeaponId) { weapon = id; dist = DISTANCES.filter((d) => d <= WEAPONS[id].range * 0.8 && d <= 38).at(-1) ?? 12; rearm(); }
@@ -170,8 +177,8 @@ export function installRange(ctx: Ctx) {
       h('div', {}, b(`O Al disparar se oye: ${LISTEN[audio.only]}`, audio.only !== 'todo', actions.KeyO)),
       h('strong', {}, 'Situación'),
       h('div', {}, b('F Fuego continuo', auto, actions.KeyF), b('V El blanco te dispara', enemy, actions.KeyV), b('B Diez robots disparando', crowd, actions.KeyB),
-        b('T Con blanco', target, actions.KeyT), b(`G Distancia: ${dist} m`, false, actions.KeyG)),
-      h('small', {}, 'Clic en el campo para disparar. Escape suelta el mouse; otra vez, abre las opciones para salir.'));
+        b('T Con blanco', target, actions.KeyT), b('M El blanco camina', stroll, actions.KeyM), b(`G Distancia: ${dist} m`, false, actions.KeyG)),
+      h('small', {}, `${WEAPONS[weapon].name}: clic ${group ? 'derecho' : 'izquierdo'}. El otro botón dispara la otra arma del robot. Escape suelta el mouse; otra vez, abre las opciones para salir.`));
   }
   if (new URLSearchParams(location.search).has('prueba')) start();
 }

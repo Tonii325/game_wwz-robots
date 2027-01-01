@@ -8,7 +8,7 @@ import type { RobotDef } from '../../shared/robots.ts';
 import type { WeaponId } from '../../shared/weapons.ts';
 import { WEAPONS } from '../../shared/weapons.ts';
 import { clamp, wrapAngle } from '../../shared/constants.ts';
-import { paintMaterial } from './paint.ts';
+import { heatable, paintMaterial } from './paint.ts';
 import type { PaintMaterial } from './paint.ts';
 import { Forge, IRON } from './forms.ts';
 import { GUNS } from './guns.ts';
@@ -20,7 +20,13 @@ interface Leg {
   group: THREE.Group; thigh: THREE.Group; shin: THREE.Group; foot: THREE.Group;
   l1: number; l2: number; phase: number; home: THREE.Vector3; down: boolean;
 }
-export interface Gun { node: THREE.Group; muzzle: THREE.Vector3; recoil: number; group: 0 | 1; barrel: THREE.Object3D | null; rate: number }
+export interface Gun { node: THREE.Group; muzzle: THREE.Vector3; recoil: number; group: 0 | 1; barrel: THREE.Object3D | null; rate: number;
+  /** Calor del caño de 0 a 1, si se pone al rojo, y segundos desde el último tiro. */
+  heat: number; hot: boolean; idle: number;
+  /** Cuánto se tuerce con este tiro. */
+  twist: number;
+}
+const MUZZLE_TIME = 0.07;
 
 const geoCache = new Map<string, THREE.BufferGeometry>();
 function cached(key: string, build: () => THREE.BufferGeometry) {
@@ -36,6 +42,13 @@ export class RobotView {
   readonly torso = new THREE.Group();
   readonly guns: Gun[] = [];
   readonly mat: PaintMaterial;
+  /** Mallas que pueden recibir marcas. */
+  readonly pieces: THREE.Mesh[] = [];
+  /** Estado que miran las marcas: el robot ya no existe, o está traslúcido. */
+  gone = false; faded = false;
+  private extra: PaintMaterial[] = [];
+  /** Sacudida del torso por golpes y por los propios tiros: posición y velocidad. */
+  private jolt = { x: 0, z: 0, vx: 0, vz: 0 };
   readonly smoke: [number, number, number][];
   private look: Look;
   private legs: Leg[] = [];
@@ -59,15 +72,19 @@ export class RobotView {
     this.def = def; this.look = l; this.smoke = l.smoke ?? [];
     this.mat = paintMaterial({ scale: 0.3, rim: 0.7, strokes: 0.62, robot: true });
     this.mat.paint.uTeam.value.set(team);
-    const mesh = (key: string, build: (s: Forge) => void) => {
+    const torsoMat = paintMaterial({ scale: 0.3, rim: 0.7, strokes: 0.62, robot: true, arms: true, share: this.mat.paint });
+    torsoMat.paint.uHand.value.set(...l.hands);
+    this.extra.push(torsoMat);
+    const mesh = (key: string, build: (s: Forge) => void, mat = this.mat) => {
       const g = cached(key, () => { const s = new Forge(); build(s); return s.geometry(); });
-      const m = new THREE.Mesh(g, this.mat);
+      const m = new THREE.Mesh(g, mat);
       m.castShadow = m.receiveShadow = true;
+      this.pieces.push(m);
       return m;
     };
     this.root.add(this.hips);
     this.hips.add(this.torso);
-    this.torso.add(mesh(`${id}:torso`, l.body));
+    this.torso.add(mesh(`${id}:torso`, l.body, torsoMat));
     this.hips.position.y = l.hip;
     l.bits?.forEach((bit, i) => {
       const node = new THREE.Group();
@@ -113,25 +130,52 @@ export class RobotView {
       const gun = GUNS[e.w], body = mesh(`arma:${e.w}`, (s) => { gun.build(s); s.cyl(0.26, 0.26, 0.9, IRON, { rot: [0, 0, Math.PI / 2], n: 9 }); });
       node.add(body);
       let barrel: THREE.Object3D | null = null;
-      if (gun.spin) { barrel = mesh(`arma:${e.w}:giro`, gun.spin.build); barrel.position.set(...gun.spin.at); body.add(barrel); }
+      if (gun.spin) {
+        const { build, at } = gun.spin;
+        barrel = new THREE.Mesh(cached(`arma:${e.w}:giro`, () => { const s = new Forge(); build(s); return heatable(s.geometry()); }), this.mat);
+        // No entra en `pieces`: gira, y una marca de bala daría vueltas con él.
+        barrel.castShadow = barrel.receiveShadow = true; barrel.position.set(...at); body.add(barrel);
+      }
       this.torso.add(node);
-      this.guns.push({ node, muzzle: new THREE.Vector3(0, 0, gun.muzzle), recoil: 0, group: e.g, barrel, rate: 0 });
+      this.guns.push({ node, muzzle: new THREE.Vector3(0, 0, gun.muzzle), recoil: 0, group: e.g, barrel, rate: 0, heat: 0, hot: !!barrel, idle: 9, twist: 0 });
     });
   }
 
+  gunAt(group: number, mount: number): Gun | undefined {
+    let n = 0;
+    for (const g of this.guns) if (g.group === group) n++;
+    let k = n ? mount % n : 0;
+    for (const g of this.guns) if (g.group === group && k-- === 0) return g;
+    return undefined;
+  }
   /** Boca del cañón en el mundo. `mount` es el índice dentro de su grupo. */
   muzzleOf(group: number, mount: number, out: THREE.Vector3): THREE.Vector3 {
-    const own = this.guns.filter((g) => g.group === group);
-    const g = own[mount % own.length];
+    const g = this.gunAt(group, mount);
     return g ? g.node.localToWorld(out.copy(g.muzzle)) : this.torso.getWorldPosition(out);
   }
-  kick(group: number, mount: number) {
-    const own = this.guns.filter((g) => g.group === group);
-    const g = own[mount % own.length];
+  /** `power`: retroceso respecto de un tiro común. */
+  kick(group: number, mount: number, power = 1) {
+    const g = this.gunAt(group, mount);
     if (!g) return;
-    g.recoil = Math.min(1, g.recoil + 0.55);
-    g.rate = 26;
+    g.recoil = Math.min(Math.max(1, power * 0.8), g.recoil + (g.hot ? 0.75 : 0.55) * power);
+    g.twist = Math.random() - 0.5;
+    g.rate = 26; g.idle = 0;
+    if (g.hot) g.heat = Math.min(1, g.heat + 0.04);
     this.life.fire = 1;
+    const side = Math.sign(g.node.position.x);
+    this.shove(-0.16 * power, side * 0.07 * power);
+  }
+  /** Empujón al torso, en su propio espacio: `x` lo inclina hacia adelante y `z` hacia el costado. Sólo se ve. */
+  shove(x: number, z: number) { this.jolt.vx += x; this.jolt.vz += z; }
+  /** Un golpe que llega viajando en `dir`. */
+  struck(dir: { x: number; z: number }, k: number) {
+    const s = Math.sin(this.lastYaw), c = Math.cos(this.lastYaw);
+    this.shove((dir.x * s + dir.z * c) * k, -(dir.x * c - dir.z * s) * k);
+  }
+  /** Ilumina el robot con su propio fogonazo. */
+  lightUp(at: THREE.Vector3, color: number, k: number) {
+    const u = this.mat.paint;
+    u.uMuzzle.value.set(at.x, at.y, at.z, k); u.uMuzzleColor.value.set(color).multiplyScalar(3.2);
   }
 
   /** `aim`: hacia dónde inclinar los cañones, en radianes. */
@@ -159,8 +203,14 @@ export class RobotView {
     const fx = Math.sin(this.legYaw), fz = Math.cos(this.legYaw);
     const f = (s.vx * fx + s.vz * fz) * 0.009;
     this.tilt.x += (f - this.tilt.x) * Math.min(1, dt * 6);
-    this.torso.rotation.x = this.tilt.x;
-    this.torso.rotation.z = Math.sin(this.phase * Math.PI * 2) * (l.roll ?? 0.03) * walk;
+    const j = this.jolt;
+    for (let left = Math.min(dt, 0.1); left > 0; left -= 1 / 120) {
+      const h = Math.min(left, 1 / 120);
+      j.vx += (-j.x * 320 - j.vx * 17) * h; j.vz += (-j.z * 320 - j.vz * 17) * h;
+      j.x = clamp(j.x + j.vx * h, -0.35, 0.35); j.z = clamp(j.z + j.vz * h, -0.35, 0.35);
+    }
+    this.torso.rotation.x = this.tilt.x + j.x;
+    this.torso.rotation.z = Math.sin(this.phase * Math.PI * 2) * (l.roll ?? 0.03) * walk + j.z;
     this.live(dt, s, speed, walk);
 
     for (const leg of this.legs) {
@@ -184,12 +234,22 @@ export class RobotView {
       this.solve(leg, tx, ty - this.hips.position.y, tz - this.air * 0.3 * l.hip);
     }
     const pitch = s.aim ?? 0;
-    for (const g of this.guns) {
-      g.recoil = Math.max(0, g.recoil - dt * 6);
+    const mz = this.mat.paint.uMuzzle.value;
+    mz.w = Math.max(0, mz.w - dt / MUZZLE_TIME);
+    let hottest = 0;
+    for (const [i, g] of this.guns.entries()) {
+      g.idle += dt;
+      // La ametralladora golpea y vuelve rápido; las demás, con más calma.
+      g.recoil = g.hot ? g.recoil * Math.exp(-dt * 13) : Math.max(0, g.recoil - dt * (g.recoil > 0.5 ? 9 : 2.6));
       g.node.rotation.x += (-pitch - g.node.rotation.x) * Math.min(1, dt * 12);
-      g.node.children[0].position.z = -g.recoil * 0.4;
+      const body = g.node.children[0];
+      body.position.z = -g.recoil * 0.42;
+      if (g.hot) { body.rotation.x = -g.recoil * 0.07; body.rotation.y = g.recoil * g.twist * 0.06; g.heat = Math.max(0, g.heat - dt * 0.15); hottest = Math.max(hottest, g.heat); }
+      // El brazo acompaña al arma, así no parece que se le resbala de la mano.
+      if (i < 2) (i ? this.mat.paint.uArmR : this.mat.paint.uArmL).value.set(0, 0, body.position.z * g.node.scale.x).applyQuaternion(g.node.quaternion);
       if (g.barrel) { g.rate *= Math.exp(-dt * 2.2); g.barrel.rotation.z += g.rate * dt; }
     }
+    this.mat.paint.uHeat.value = hottest;
   }
   /** Respiración, parpadeo, mirada y viento: lo que hace que parezca alguien y no algo. */
   private live(dt: number, s: { yaw: number; vx: number; vz: number }, speed: number, walk: number) {
@@ -233,6 +293,6 @@ export class RobotView {
     leg.shin.rotation.x = sh - th;
     leg.foot.rotation.x = -sh;
   }
-  dispose() { this.mat.dispose(); this.root.removeFromParent(); }
+  dispose() { this.gone = true; this.mat.dispose(); for (const m of this.extra) m.dispose(); this.root.removeFromParent(); }
 }
 export const weaponColor = (w: WeaponId) => WEAPONS[w].color;

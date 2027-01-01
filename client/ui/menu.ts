@@ -176,6 +176,12 @@ export function settingsView(stage: Stage, o: { inMatch: boolean; close: () => v
     const i = h('input', { type: 'checkbox', checked: val, onchange: () => { set(i.checked); save(); } });
     return h('label', { class: 'fila-opcion' }, h('span', {}, label), i);
   };
+  const levels = (label: string, all: [string, number][], get: () => number, set: (v: number) => void) => {
+    const box = h('div', { class: 'opciones-calidad' });
+    const draw = () => box.replaceChildren(...all.map(([n, v]) => h('button', { class: `opcion${get() === v ? ' elegido' : ''}`, 'aria-pressed': String(get() === v), onclick: () => { set(v); save(); draw(); } }, n)));
+    draw();
+    return h('div', { class: 'fila-opcion' }, h('span', {}, label), box);
+  };
   const key = (k: string, what: string) => h('div', {}, h('dt', {}, k), h('dd', {}, what));
   return h('div', { class: 'velo', onclick: (e: Event) => { if (e.target === e.currentTarget) o.close(); } },
     h('div', { class: 'opciones', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Opciones' },
@@ -186,7 +192,8 @@ export function settingsView(stage: Stage, o: { inMatch: boolean; close: () => v
           slider('Volumen', 0, 1, 0.05, store.volume, (v) => { store.volume = v; audio.setVolume(v); }),
           slider('Sensibilidad del mouse', 0.2, 3, 0.05, store.sens, (v) => { store.sens = v; }),
           check('Invertir eje vertical', store.invert, (v) => { store.invert = v; }),
-          check('Temblor de cámara', store.shake, (v) => { store.shake = v; })),
+          levels('Vibración de cámara', [['No', 0], ['Poca', 0.4], ['Normal', 1]], () => store.shake, (v) => { store.shake = v; }),
+          levels('Destellos', [['Suaves', 0.35], ['Normales', 1]], () => store.flashes, (v) => { store.flashes = v; })),
         h('dl', { class: 'controles' },
           key('W A S D', 'Moverte'), key('Mouse', 'Mirar y elegir a quién fijar'), key('Clic izquierdo', 'Arma principal'), key('Clic derecho', 'Arma secundaria'),
           key('Espacio', 'Habilidad'), key('E o rueda', 'Fijar otro enemigo'), key('Tab', 'Ver el marcador'), key('K (mantener)', 'Abandonar el robot'))),

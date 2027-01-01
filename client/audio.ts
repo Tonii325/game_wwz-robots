@@ -1,26 +1,37 @@
-/** Sonido sintetizado en el momento: no hay archivos que descargar. */
+/**
+ * Sonido. Las armas usan grabaciones (client/sonidos, ver CREDITOS.md) y, mientras cargan o si
+ * faltan, una versión sintetizada. Todo lo demás se sintetiza en el momento.
+ */
 import type { WeaponDef } from '../shared/weapons.ts';
 import { WEAPON_FX } from './weaponFx.ts';
 import type { SoundFx } from './weaponFx.ts';
 
+/** Direcciones de las grabaciones. Vite las copia a dist/ al compilar; sumar o sacar archivos no requiere tocar código. */
+const FILES = import.meta.glob<string>('./sonidos/*.ogg', { query: '?url', import: 'default', eager: true });
+type At = { x: number; y?: number; z: number };
+
 type Shape = 'sine' | 'square' | 'sawtooth' | 'triangle';
 type Out = { c: BaseAudioContext; t: number; g: AudioNode };
-interface Voice { fx: SoundFx; src: AudioBufferSourceNode; gain: GainNode; rank: number; end: number }
+interface Voice { fx: SoundFx; src: AudioBufferSourceNode; gain: GainNode; rank: number; end: number; len: number }
 /** Variantes de cada sonido de arma, y disparos e impactos de armas que pueden sonar a la vez entre todas. */
-const VARIANTS = 4, MAX_VOICES = 18;
+const VARIANTS = 4, MAX_VOICES = 20;
 
 class Audio {
   /** Para el campo de pruebas: deja pasar sólo los disparos o sólo los impactos de las armas. */
   only: 'todo' | 'disparo' | 'impacto' = 'todo';
   private clips = new Map<SoundFx, { bufs: AudioBuffer[]; last: number; own: number; other: number }>();
   private voices: Voice[] = [];
+  /** Ráfagas abiertas: al cortarse, cada una deja su eco. */
+  private bursts = new Map<number, { t: number; gap: number; n: number; x: number; z: number; own: boolean; fx: SoundFx }>();
+  /** Motores y silbidos en el aire, uno por proyectil. `live`: se usó en este cuadro. */
+  private flights = new Map<number, { src: AudioBufferSourceNode; low: BiquadFilterNode; gain: GainNode; p: PannerNode; live: boolean }>();
   private ctx: AudioContext | null = null;
   private master!: GainNode;
   private bus!: GainNode;
   private noise!: AudioBuffer;
   private volume = 0.7;
   private last = new Map<string, number>();
-  private ear = { x: 0, z: 0, yaw: 0 };
+  private ear = { x: 0, y: 0, z: 0, yaw: 0 };
 
   /** Los navegadores sólo dejan sonar después de un clic. */
   unlock() {
@@ -35,7 +46,7 @@ class Audio {
     this.noise = c.createBuffer(1, c.sampleRate * 1.5, c.sampleRate);
     const d = this.noise.getChannelData(0);
     for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
-    for (const f of Object.values(WEAPON_FX)) for (const s of Object.values(f.sound)) void this.bake(s);
+    for (const f of Object.values(WEAPON_FX)) for (const s of Object.values(f.sound)) void this.bake(s).then(() => this.load(s));
   }
   /** Los sonidos de armas se generan una vez al empezar: dispararlos después casi no cuesta. */
   private async bake(s: SoundFx) {
@@ -51,41 +62,96 @@ class Audio {
     }));
     this.clips.set(s, { bufs, last: 0, own: -9, other: -9 });
   }
-  get playing() { const t = this.ctx?.currentTime ?? 0; return this.voices.filter((v) => v.end > t).length; }
+  /** Cambia la versión sintetizada por las grabaciones. Si alguna falla, queda lo que había. */
+  private async load(s: SoundFx) {
+    const urls = s.file ? Object.entries(FILES).filter(([k]) => new RegExp(`/${s.file}-\\d+\\.ogg$`).test(k)).map(([, u]) => u) : [];
+    const got = await Promise.all(urls.map((u) => fetch(u).then((r) => r.arrayBuffer()).then((b) => this.ctx!.decodeAudioData(b)).catch(() => null)));
+    const bufs = got.filter((b) => b !== null);
+    if (bufs.length) { const c = this.clips.get(s)!; c.bufs = bufs; c.last = 0; }
+  }
+  get playing() { const t = this.ctx?.currentTime ?? 0; return this.flights.size + this.voices.filter((v) => v.end > t).length; }
   /** Reproduce un sonido de arma respetando los límites: si no hay lugar, le gana al más débil o se calla. */
-  private play(s: SoundFx, at: { x: number; z: number }, own: boolean, floor = 0) {
+  private play(s: SoundFx, at: At, own: boolean, floor = 0) {
     const c = this.ctx, clip = this.clips.get(s);
     if (!c || c.state !== 'running' || !this.volume || !clip) return;
     const t = c.currentTime, who = own ? 'own' : 'other';
     if (t - clip[who] < s.gap) return;
-    const { near, pan, d } = this.place(at);
+    const { near, d } = this.place(at);
     const vol = s.vol * Math.max(near, floor) * (1 + (Math.random() * 2 - 1) * s.swing), rank = vol * (own ? 3 : 1);
     if (vol < 0.008) return;
     this.voices = this.voices.filter((v) => v.end > t);
     const same = this.voices.filter((v) => v.fx === s);
     const rivals = same.length >= s.voices ? same : this.voices.length >= MAX_VOICES ? this.voices : null;
     if (rivals) {
-      const weak = rivals.reduce((a, b) => (a.rank < b.rank ? a : b));
-      if (weak.rank >= rank) return;
+      // Lo que ya casi terminó pesa menos: así una ráfaga corta colas y no ataques.
+      const worth = (v: Voice) => v.rank * Math.max(0.05, (v.end - t) / v.len);
+      const weak = rivals.reduce((a, b) => (worth(a) < worth(b) ? a : b));
+      if (worth(weak) >= rank) return;
       weak.gain.gain.setTargetAtTime(0, t, 0.004); weak.src.stop(t + 0.02); weak.end = 0;
       this.voices = this.voices.filter((v) => v !== weak);
     }
     clip[who] = t;
-    clip.last = (clip.last + 1 + Math.floor(Math.random() * (VARIANTS - 1))) % VARIANTS;
-    const src = c.createBufferSource(), low = c.createBiquadFilter(), gain = c.createGain(), p = c.createStereoPanner();
+    const many = clip.bufs.length;
+    clip.last = (clip.last + 1 + Math.floor(Math.random() * (many - 1))) % many;
+    const src = c.createBufferSource(), low = c.createBiquadFilter(), gain = c.createGain(), p = c.createPanner();
     src.buffer = clip.bufs[clip.last]; src.playbackRate.value = 1 + (Math.random() * 2 - 1) * s.pitch;
     // De lejos se pierden los agudos.
     low.type = 'lowpass'; low.frequency.value = 18000 / (1 + (d / 45) ** 2);
-    gain.gain.value = vol; p.pan.value = pan;
+    gain.gain.value = vol;
+    // El nodo 3D sólo ubica: cuánto baja con la distancia ya está en `vol`. Lo propio suena al centro y un poco adelante.
+    p.panningModel = 'equalpower'; p.rolloffFactor = 0;
+    const e = this.ear, x = own && d < 25 ? e.x + Math.sin(e.yaw) * 8 + (at.x - e.x) * 0.4 : at.x, z = own && d < 25 ? e.z + Math.cos(e.yaw) * 8 + (at.z - e.z) * 0.4 : at.z;
+    p.positionX.value = x; p.positionY.value = at.y ?? e.y; p.positionZ.value = z;
     src.connect(low).connect(gain).connect(p).connect(this.bus);
     src.start(t);
-    this.voices.push({ fx: s, src, gain, rank, end: t + src.buffer.duration / src.playbackRate.value });
+    const len = src.buffer.duration / src.playbackRate.value;
+    this.voices.push({ fx: s, src, gain, rank, end: t + len, len });
   }
   setVolume(v: number) {
     this.volume = v;
     if (this.ctx) this.master.gain.setTargetAtTime(v * v, this.ctx.currentTime, 0.03);
   }
-  listen(x: number, z: number, yaw: number) { this.ear = { x, z, yaw }; }
+  /** Una vez por cuadro: mueve el oído y cierra las ráfagas que terminaron. */
+  listen(x: number, y: number, z: number, yaw: number) {
+    this.ear = { x, y, z, yaw };
+    const c = this.ctx;
+    if (!c) return;
+    const l = c.listener, fx = Math.sin(yaw), fz = Math.cos(yaw);
+    if (l.positionX) { l.positionX.value = x; l.positionY.value = y; l.positionZ.value = z; l.forwardX.value = fx; l.forwardY.value = 0; l.forwardZ.value = fz; }
+    else { l.setPosition(x, y, z); l.setOrientation(fx, 0, fz, 0, 1, 0); }
+    for (const [id, f] of this.flights) { if (!f.live) this.land(id, c.currentTime); f.live = false; }
+    for (const [who, b] of this.bursts) if (c.currentTime - b.t > b.gap) { this.bursts.delete(who); if (b.n > 1) this.play(b.fx, b, b.own); }
+  }
+
+  /** Sonido pegado a un proyectil: se llama en cada cuadro mientras vuela. Cuando deja de llamarse, se apaga solo. */
+  fly(id: number, w: WeaponDef, x: number, y: number, z: number, vx: number, vy: number, vz: number) {
+    const c = this.ctx, s = WEAPON_FX[w.id]?.sound.fly, clip = s && this.clips.get(s);
+    if (!c || c.state !== 'running' || !this.volume || !s || !clip || this.only === 'impacto') return;
+    const e = this.ear, dx = x - e.x, dy = y - e.y, dz = z - e.z, d = Math.hypot(dx, dy, dz) || 1, vol = s.vol / (1 + (d / 17) ** 2), t = c.currentTime;
+    let f = this.flights.get(id);
+    if (!f) {
+      if (vol < 0.015 || this.flights.size >= s.voices) return;
+      const src = c.createBufferSource(), low = c.createBiquadFilter(), gain = c.createGain(), p = c.createPanner();
+      src.buffer = clip.bufs[id % clip.bufs.length]; src.loop = true;
+      low.type = 'lowpass'; gain.gain.value = 0; p.panningModel = 'equalpower'; p.rolloffFactor = 0;
+      src.connect(low).connect(gain).connect(p).connect(this.bus); src.start(t, Math.random() * src.buffer.duration);
+      f = { src, low, gain, p, live: true }; this.flights.set(id, f);
+    }
+    f.live = true;
+    f.gain.gain.setTargetAtTime(vol, t, 0.03);
+    f.low.frequency.value = 18000 / (1 + (d / 40) ** 2);
+    // Más agudo cuando viene y más grave cuando se va. La bomba además baja de tono al caer.
+    const away = (dx * vx + dy * vy + dz * vz) / d, fall = w.kind === 'arc' ? 1.05 + vy * 0.007 : 1;
+    f.src.playbackRate.setTargetAtTime(Math.max(0.5, fall * (1 - away / 260)), t, 0.04);
+    f.p.positionX.value = x; f.p.positionY.value = y; f.p.positionZ.value = z;
+  }
+  private land(id: number, t: number) {
+    const f = this.flights.get(id);
+    if (!f) return;
+    f.gain.gain.setTargetAtTime(0, t, 0.02); f.src.stop(t + 0.12); this.flights.delete(id);
+  }
+  /** Corta todo lo que esté en el aire: pestaña oculta o partida terminada. */
+  hush() { for (const id of [...this.flights.keys()]) this.land(id, this.ctx!.currentTime); this.bursts.clear(); }
 
   /** Cuánto llega de un sonido según la distancia, y de qué lado viene. */
   private place(at: { x: number; z: number }) {
@@ -124,10 +190,15 @@ class Audio {
     s.connect(f).connect(g).connect(o.g); s.start(t, Math.random()); s.stop(t + len + 0.02);
   }
 
-  shot(w: WeaponDef, at: { x: number; z: number }, own: boolean) {
+  /** `who` identifica al robot, para saber cuándo suelta el gatillo. Sin él es un tiro suelto y no deja eco. */
+  shot(w: WeaponDef, at: At, own: boolean, who = -1) {
     if (this.only === 'impacto') return;
     const f = WEAPON_FX[w.id], kind = w.kind;
-    if (f) return this.play(f.sound.shot, at, own);
+    if (f) {
+      const b = this.bursts.get(who);
+      if (who >= 0 && f.sound.tail && this.ctx) this.bursts.set(who, { t: this.ctx.currentTime, gap: w.interval * 1.7, n: (b?.n ?? 0) + 1, x: at.x, z: at.z, own, fx: f.sound.tail });
+      return this.play(f.sound.shot, at, own);
+    }
     const o = this.out(`${own ? 'yo' : 'ot'}${kind}`, own ? 0.045 : 0.07, own ? 0.5 : 0.42, at);
     if (!o) return;
     const v = o.vol, r = 0.94 + Math.random() * 0.12;
@@ -146,8 +217,14 @@ class Audio {
   impact(w: WeaponDef, at: { x: number; z: number }, robot: boolean, own: boolean) {
     if (this.only === 'disparo') return;
     const f = WEAPON_FX[w.id];
+    if (f?.sound.blast) this.play(f.sound.blast, at, own);
     if (f) this.play(robot ? f.sound.robot : f.sound.wall, at, own, own && robot ? 0.5 : 0);
     else if (w.splash) this.boom(at, w.splash);
+  }
+  /** Una vaina contra el piso. Por ahora la única que las tira es la repetidora. */
+  casing(at: At, first: boolean) {
+    const s = WEAPON_FX.repetidora?.sound.casing;
+    if (s && this.only === 'todo' && (first || Math.random() < 0.4)) this.play(s, at, false);
   }
   boom(at: { x: number; z: number }, size: number) {
     const o = this.out(size > 4 ? 'bum' : 'bam', 0.05, 0.5 + size * 0.07, at);

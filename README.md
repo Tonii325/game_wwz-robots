@@ -91,6 +91,7 @@ TypeScript de punta a punta, [Three.js](https://threejs.org) para el 3D y WebSoc
 | `client/` | `battle.ts` es la partida vista desde el navegador, `render/` dibuja, `ui/` son las pantallas |
 | `tests/` | Pruebas de reglas, mapas y servidor |
 | `scripts/` | Informe de balance |
+| `client/sonidos/` | Grabaciones de las armas. Origen y licencia, en [CREDITOS.md](CREDITOS.md) |
 | `prototipo/` | La primera versión del juego, de un solo jugador. No se usa |
 
 El servidor decide todo: posiciones, disparos y daño. El cliente adelanta tu propio movimiento y tus disparos en pantalla para que respondan en el acto, y se corrige con lo que confirma el servidor. Por eso una regla de movimiento nueva va en `shared/physics.ts`, donde la usan los dos.

@@ -2,189 +2,21 @@
 import * as THREE from 'three';
 import type { WeaponDef } from '../../shared/weapons.ts';
 import { WEAPON_FX } from '../weaponFx.ts';
-import type { WeaponFx } from '../weaponFx.ts';
+import type { BlastFx, BodyFx, WeaponFx } from '../weaponFx.ts';
+import { Billows } from './billows.ts';
+import { Bodies, TAIL } from './bodies.ts';
+import { Flashes } from './flashes.ts';
+import type { FlashFx } from './flashes.ts';
+import { MARK, Marks } from './marks.ts';
+import type { Owner } from './marks.ts';
+import { brushTexture } from './paint.ts';
+import { CELL, Particles } from './particles.ts';
+import { Shells } from './shells.ts';
+import { newContact } from './surface.ts';
+import type { Contact } from './surface.ts';
 import { Tracers } from './tracers.ts';
 
-/* ---------------- Atlas dibujado a mano (4x4) ---------------- */
-const CELL = { puff: 0, burst: 4, glow: 6, ring: 7, flame: 8, spark: 10, dust: 11, bolt: 12, cross: 13, flake: 14, disc: 15 } as const;
-let atlasTex: THREE.CanvasTexture | null = null;
-function atlas(): THREE.CanvasTexture {
-  if (atlasTex) return atlasTex;
-  const S = 256, c = document.createElement('canvas');
-  c.width = c.height = S * 4;
-  const g = c.getContext('2d')!;
-  let seed = 77;
-  const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
-  const cell = (i: number, fn: () => void) => {
-    g.save(); g.beginPath();
-    g.rect((i % 4) * S, Math.floor(i / 4) * S, S, S); g.clip();
-    g.translate((i % 4) * S + S / 2, Math.floor(i / 4) * S + S / 2);
-    fn(); g.restore();
-  };
-  const blob = (x: number, y: number, r: number, col: string, wob = 0.13) => {
-    g.fillStyle = col; g.beginPath();
-    const n = 14, ph = rnd() * 9;
-    for (let i = 0; i <= n; i++) {
-      const a = (i / n) * Math.PI * 2, q = r * (1 + Math.sin(a * 3 + ph) * wob * 0.6 + (rnd() - 0.5) * wob);
-      if (i) g.lineTo(x + Math.cos(a) * q, y + Math.sin(a) * q); else g.moveTo(x + Math.cos(a) * q, y + Math.sin(a) * q);
-    }
-    g.fill();
-  };
-  // Humo: tres tonos planos superpuestos, luz arriba a la izquierda.
-  for (let i = 0; i < 4; i++) cell(CELL.puff + i, () => {
-    // Pinceladas cortas que siguen la forma: oscuras abajo, claras arriba.
-    const lumps = Array.from({ length: 5 }, () => [(rnd() - 0.5) * 80, (rnd() - 0.5) * 70, 40 + rnd() * 22]);
-    const dabs: [number, number, number, number, number][] = [];
-    for (const [x, y, r] of lumps) for (let k = 0; k < 46; k++) {
-      const a = rnd() * Math.PI * 2, d = Math.sqrt(rnd()) * r;
-      const px = x + Math.cos(a) * d, py = y + Math.sin(a) * d;
-      const light = (-(py - y) * 0.75 - (px - x) * 0.45) / r;
-      dabs.push([px, py, a + Math.PI / 2, light + (rnd() - 0.5) * 0.5, 0.6 + rnd() * 0.7]);
-    }
-    dabs.sort((p, q) => p[3] - q[3]);
-    for (const [x, y, a, l, s] of dabs) {
-      const t = Math.round(Math.min(252, Math.max(112, 182 + l * 78)));
-      g.save(); g.translate(x, y); g.rotate(a); g.fillStyle = `rgb(${t},${t - 3},${t - 1})`;
-      g.beginPath(); g.ellipse(0, 0, 21 * s, 9 * s, 0, 0, 7); g.fill(); g.restore();
-    }
-  });
-  for (let i = 0; i < 2; i++) cell(CELL.burst + i, () => {
-    for (const [k, col] of [[1, 'rgb(150,150,150)'], [0.7, 'rgb(215,215,215)'], [0.42, 'white']] as const) {
-      g.fillStyle = col; g.beginPath();
-      const n = 11 + i * 3;
-      for (let q = 0; q < n * 2; q++) {
-        const a = (q / (n * 2)) * Math.PI * 2, r = (q % 2 ? 42 + rnd() * 14 : 78 + rnd() * 44) * k;
-        g.lineTo(Math.cos(a) * r, Math.sin(a) * r);
-      }
-      g.fill();
-    }
-  });
-  cell(CELL.glow, () => {
-    const q = g.createRadialGradient(0, 0, 0, 0, 0, 125);
-    q.addColorStop(0, 'rgba(255,255,255,1)'); q.addColorStop(0.25, 'rgba(255,255,255,.55)'); q.addColorStop(1, 'rgba(255,255,255,0)');
-    g.fillStyle = q; g.fillRect(-128, -128, 256, 256);
-  });
-  cell(CELL.ring, () => {
-    for (let i = 0; i < 60; i++) {
-      const a = rnd() * 6.28, l = 0.3 + rnd() * 0.8;
-      g.strokeStyle = `rgba(255,255,255,${0.3 + rnd() * 0.6})`; g.lineWidth = 2 + rnd() * 6;
-      g.beginPath(); g.arc(0, 0, 100 + (rnd() - 0.5) * 18, a, a + l); g.stroke();
-    }
-  });
-  for (let i = 0; i < 2; i++) cell(CELL.flame + i, () => {
-    for (const [k, col] of [[1, 'rgb(135,135,135)'], [0.68, 'rgb(205,205,205)'], [0.38, 'white']] as const) {
-      g.fillStyle = col; g.beginPath(); g.moveTo(0, -112 * k);
-      g.bezierCurveTo(30 * k + i * 12, -50 * k, 82 * k, -10 * k, 60 * k, 45 * k);
-      g.bezierCurveTo(40 * k, 95 * k, -45 * k, 95 * k, -62 * k, 42 * k);
-      g.bezierCurveTo(-85 * k, -5 * k, -22 * k - i * 15, -30 * k, 0, -112 * k); g.fill();
-    }
-  });
-  cell(CELL.spark, () => { g.fillStyle = 'white'; g.beginPath(); g.moveTo(0, -120); g.quadraticCurveTo(20, 40, 0, 110); g.quadraticCurveTo(-20, 40, 0, -120); g.fill(); });
-  cell(CELL.dust, () => { for (let i = 0; i < 8; i++) blob((rnd() - 0.5) * 120, (rnd() - 0.5) * 60 + 20, 22 + rnd() * 26, `rgb(${190 + rnd() * 60},${185 + rnd() * 60},${180 + rnd() * 60})`); });
-  cell(CELL.bolt, () => {
-    g.strokeStyle = 'white'; g.lineWidth = 11; g.lineJoin = 'miter'; g.beginPath(); g.moveTo(-10, -115);
-    for (let y = -80; y <= 110; y += 32) g.lineTo((rnd() - 0.5) * 80, y);
-    g.stroke();
-  });
-  cell(CELL.cross, () => { g.fillStyle = 'white'; g.fillRect(-26, -80, 52, 160); g.fillRect(-80, -26, 160, 52); });
-  cell(CELL.flake, () => { g.fillStyle = 'white'; g.beginPath(); g.moveTo(-60, 10); g.lineTo(-10, -55); g.lineTo(65, -20); g.lineTo(35, 50); g.lineTo(-30, 45); g.fill(); });
-  cell(CELL.disc, () => blob(0, 0, 108, 'white', 0.05));
-  const t = new THREE.CanvasTexture(c);
-  t.colorSpace = THREE.SRGBColorSpace;
-  return (atlasTex = t);
-}
-
-interface PartInit {
-  cell: number; life: number; size: number; grow?: number; vx?: number; vy?: number; vz?: number;
-  drag?: number; gravity?: number; color: number; end?: number; bright?: number; add?: number; spin?: number; stretch?: number; alpha?: number;
-  /** Con `step`, la animación avanza a 12 cuadros por segundo. */
-  step?: boolean;
-}
-interface Part extends Required<PartInit> { x: number; y: number; z: number; age: number; rot: number }
-
-const cA = new THREE.Color(), cB = new THREE.Color();
-type TracerDir = { x: number; y: number; z: number };
-
-class Particles {
-  readonly mesh: THREE.Mesh;
-  private list: Part[] = [];
-  /** Partículas apagadas, listas para volver a usarse. */
-  private free: Part[] = [];
-  private pos: THREE.InstancedBufferAttribute;
-  private col: THREE.InstancedBufferAttribute;
-  private misc: THREE.InstancedBufferAttribute;
-  private dir: THREE.InstancedBufferAttribute;
-  private geo = new THREE.InstancedBufferGeometry();
-  limit = 1600;
-  constructor() {
-    const N = 1600, q = new THREE.PlaneGeometry(1, 1);
-    this.geo.index = q.index;
-    this.geo.setAttribute('position', q.attributes.position);
-    this.geo.setAttribute('uv', q.attributes.uv);
-    const mk = (n: string, s: number) => {
-      const a = new THREE.InstancedBufferAttribute(new Float32Array(N * s), s);
-      a.setUsage(THREE.DynamicDrawUsage);
-      this.geo.setAttribute(n, a);
-      return a;
-    };
-    this.pos = mk('iPos', 4); this.col = mk('iCol', 4); this.misc = mk('iMisc', 4); this.dir = mk('iDir', 3);
-    const mat = new THREE.ShaderMaterial({
-      transparent: true, depthWrite: false, blending: THREE.CustomBlending,
-      blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
-      uniforms: { map: { value: atlas() } },
-      vertexShader: `attribute vec4 iPos, iCol, iMisc; attribute vec3 iDir; varying vec2 vUv; varying vec4 vC; varying float vAdd;
-        void main(){ vC = iCol; vAdd = iMisc.z;
-          vec4 mv = modelViewMatrix * vec4(iPos.xyz, 1.0);
-          vec2 p = position.xy * iPos.w; float a = iMisc.x;
-          if (iMisc.w > 0.0) { vec3 d = (modelViewMatrix * vec4(iDir, 0.0)).xyz; a = atan(-d.x, d.y); p.y *= 1.0 + iMisc.w; }
-          p = mat2(cos(a), sin(a), -sin(a), cos(a)) * p; mv.xy += p; mv.z += iPos.w * 0.25;
-          gl_Position = projectionMatrix * mv;
-          float f = iMisc.y; vUv = (vec2(mod(f, 4.0), 3.0 - floor(f / 4.0)) + uv) / 4.0; }`,
-      fragmentShader: `uniform sampler2D map; varying vec2 vUv; varying vec4 vC; varying float vAdd;
-        void main(){ vec4 t = texture2D(map, vUv); float a = t.a * vC.a; if (a < 0.01) discard;
-          gl_FragColor = vec4(t.rgb * vC.rgb * a, a * (1.0 - vAdd)); }`,
-    });
-    this.mesh = new THREE.Mesh(this.geo, mat);
-    this.mesh.frustumCulled = false; this.mesh.renderOrder = 5;
-  }
-  add(x: number, y: number, z: number, o: PartInit) {
-    if (this.list.length >= this.limit) this.free.push(this.list.shift()!);
-    const p = this.free.pop() ?? ({} as Part);
-    p.x = x; p.y = y; p.z = z; p.age = 0; p.rot = Math.random() * 6.28;
-    p.cell = o.cell; p.life = o.life; p.size = o.size; p.color = o.color; p.end = o.end ?? o.color;
-    p.grow = o.grow ?? 0; p.vx = o.vx ?? 0; p.vy = o.vy ?? 0; p.vz = o.vz ?? 0; p.drag = o.drag ?? 0; p.gravity = o.gravity ?? 0;
-    p.bright = o.bright ?? 1; p.add = o.add ?? 0; p.spin = o.spin ?? 0; p.stretch = o.stretch ?? 0; p.alpha = o.alpha ?? 1; p.step = o.step ?? false;
-    this.list.push(p);
-  }
-  clear() { this.free.push(...this.list); this.list.length = 0; }
-  update(dt: number) {
-    let n = 0;
-    const l = this.list, P = this.pos.array, C = this.col.array, M = this.misc.array, D = this.dir.array;
-    for (const p of l) {
-      p.age += dt;
-      if (p.age >= p.life) { this.free.push(p); continue; }
-      const k = Math.exp(-p.drag * dt);
-      p.vx *= k; p.vy = p.vy * k - p.gravity * dt; p.vz *= k;
-      p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt; p.rot += p.spin * dt;
-      if (p.gravity && p.y < 0.1) { p.y = 0.1; p.vy *= -0.3; }
-      const age = p.step ? Math.floor(p.age * 12) / 12 : p.age, u = age / p.life;
-      const i = n++;
-      l[i] = p;
-      P[i * 4] = p.x; P[i * 4 + 1] = p.y; P[i * 4 + 2] = p.z;
-      P[i * 4 + 3] = p.size + p.grow * (1 - (1 - u) * (1 - u));
-      cA.set(p.color).lerp(cB.set(p.end), u).multiplyScalar(p.bright);
-      // El humo pintado no se desvanece: se achica y desaparece de golpe al final.
-      const al = p.alpha * (p.step ? (u > 0.72 ? 1 - (u - 0.72) / 0.28 : 1) : 1 - u * u);
-      C[i * 4] = cA.r; C[i * 4 + 1] = cA.g; C[i * 4 + 2] = cA.b; C[i * 4 + 3] = al;
-      M[i * 4] = p.step ? Math.floor(p.rot * 3) / 3 : p.rot; M[i * 4 + 1] = p.cell; M[i * 4 + 2] = p.add; M[i * 4 + 3] = p.stretch;
-      D[i * 3] = p.vx; D[i * 3 + 1] = p.vy; D[i * 3 + 2] = p.vz;
-    }
-    l.length = n;
-    this.geo.instanceCount = n;
-    for (const a of [this.pos, this.col, this.misc, this.dir]) { a.clearUpdateRanges(); a.addUpdateRange(0, n * a.itemSize); a.needsUpdate = true; }
-  }
-}
-
+const cA = new THREE.Color();
 const v = new THREE.Vector3(), q = new THREE.Quaternion(), mtx = new THREE.Matrix4(), scl = new THREE.Vector3(), Z = new THREE.Vector3(0, 0, 1);
 const R = (a: number) => (Math.random() - 0.5) * 2 * a;
 
@@ -192,12 +24,23 @@ export class Fx {
   readonly group = new THREE.Group();
   private parts = new Particles();
   readonly tracers = new Tracers();
+  readonly flashes = new Flashes();
+  readonly shells = new Shells();
+  readonly marks = new Marks();
+  readonly billows = new Billows();
+  readonly bodies = new Bodies();
+  /** Chapas que humean un rato después de un cohete. */
+  private wounds: { piece: THREE.Object3D; at: THREE.Vector3; owner: Owner; t: number }[] = [];
+  /** Cuántas explosiones hubo hace poco: si llueven, cada una gasta menos. */
+  private busy = 0;
   private streaks: THREE.InstancedMesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>;
   private nStreaks = 0;
   private waves: { mesh: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>; t: number; life: number; r: number }[] = [];
   private beams: { a: THREE.Vector3; b: THREE.Vector3; color: number; t: number; life: number; w: number }[] = [];
   private lights: THREE.PointLight[] = [];
-  /** 0..1: con calidad baja se generan menos partículas. */
+  /** Qué tan rápido se apaga cada luz. */
+  private fade = [11, 11];
+  /** 0..1: cuántas partículas se generan. Sale de la calidad y de lo que aguante la compu. */
   density = 1;
   /** Posición de la cámara, para medir qué tan encima estalla algo. */
   readonly eye = new THREE.Vector3();
@@ -207,15 +50,22 @@ export class Fx {
     this.streaks.frustumCulled = false;
     this.streaks.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.streaks.setColorAt(0, new THREE.Color());
-    this.group.add(this.parts.mesh, this.streaks, this.tracers.mesh);
+    this.group.add(this.parts.mesh, this.streaks, this.tracers.mesh, this.flashes.mesh, this.shells.mesh, this.marks.mesh, this.billows.mesh, this.bodies.group);
     for (let i = 0; i < 8; i++) {
       const mesh = new THREE.Mesh(new THREE.PlaneGeometry(2, 2).rotateX(-Math.PI / 2), new THREE.ShaderMaterial({
         transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
-        uniforms: { col: { value: new THREE.Color() }, u: { value: 0 } },
+        uniforms: { col: { value: new THREE.Color() }, u: { value: 0 }, dry: { value: 0 }, uBrush: { value: brushTexture() } },
         vertexShader: 'varying vec2 p; void main(){ p = position.xz; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
-        fragmentShader: `varying vec2 p; uniform vec3 col; uniform float u;
+        fragmentShader: `varying vec2 p; uniform vec3 col; uniform float u, dry; uniform sampler2D uBrush;
           float h(float n){ return fract(sin(floor(n) * 91.7) * 4358.5); }
-          void main(){ float r = length(p), a = atan(p.x, p.y) * 9.0; float w = mix(0.4, 0.06, u);
+          void main(){ float r = length(p), a = atan(p.x, p.y) * 9.0;
+            if (dry > 0.5) {
+              // Onda de un estallido: un trazo fino y seco, cortado a pinceladas.
+              float n = texture2D(uBrush, vec2(a * 0.035, r * 1.6 - u * 1.1)).r - 0.5, e = u * 0.94 + n * 0.09, t = mix(0.17, 0.05, u);
+              if (r > e || r < e - t || n + 0.5 < 0.18 + u * 0.5) discard;
+              gl_FragColor = vec4(col * mix(1.7, 0.5, u), 1.0); return;
+            }
+            float w = mix(0.4, 0.06, u);
             float e = u * 0.92 + (h(a) - 0.5) * 0.06; float k = smoothstep(e - w, e, r) * step(r, e + 0.02);
             gl_FragColor = vec4(col * k * (1.0 - u) * 2.2, 1.0); }`,
       }));
@@ -225,23 +75,31 @@ export class Fx {
     }
     for (let i = 0; i < 2; i++) { const l = new THREE.PointLight(0xffa050, 0, 34, 1.6); this.lights.push(l); this.group.add(l); }
   }
+  /** Topes de todo lo que se acumula, según la carga permitida (0..1). */
+  load(k: number) {
+    if (k === this.density) return;
+    this.density = k;
+    this.parts.limit = Math.round(300 + 1300 * k * k); this.shells.limit = Math.round(20 + 120 * k); this.marks.limit = Math.round(40 + 200 * k); this.billows.limit = Math.round(50 + 210 * k);
+  }
   private n(k: number) { return Math.max(1, Math.round(k * this.density)); }
 
-  wave(x: number, y: number, z: number, r: number, color: number, life = 0.6) {
+  /** `dry`: trazo seco, para los estallidos. */
+  wave(x: number, y: number, z: number, r: number, color: number, life = 0.6, dry = false) {
     const w = this.waves.reduce((a, b) => (b.mesh.visible && !a.mesh.visible ? a : !b.mesh.visible ? b : a.t / a.life > b.t / b.life ? a : b));
     w.t = 0; w.life = life; w.r = r;
     w.mesh.visible = true; w.mesh.position.set(x, y + 0.25, z);
-    w.mesh.material.uniforms.col.value.set(color);
+    w.mesh.material.uniforms.col.value.set(color); w.mesh.material.uniforms.dry.value = dry ? 1 : 0;
   }
   beam(a: THREE.Vector3, b: THREE.Vector3, color: number, w = 0.2, life = 0.28) { this.beams.push({ a: a.clone(), b: b.clone(), color, w, life, t: 0 }); }
-  private flash(x: number, y: number, z: number, color: number, power: number) {
-    const l = this.lights[0].intensity < this.lights[1].intensity ? this.lights[0] : this.lights[1];
+  private flash(x: number, y: number, z: number, color: number, power: number, fade = 11) {
+    const i = this.lights[0].intensity < this.lights[1].intensity ? 0 : 1, l = this.lights[i];
+    this.fade[i] = fade;
     l.position.set(x, y, z); l.color.set(color); l.intensity = power;
   }
 
-  muzzle(p: THREE.Vector3, w: WeaponDef, dir: THREE.Vector3) {
+  muzzle(p: THREE.Vector3, w: WeaponDef, dir: THREE.Vector3, own = false) {
     const f = WEAPON_FX[w.id];
-    if (f) return this.muzzleFlash(p, f.muzzle);
+    if (f) { this.muzzleFlash(p, f.muzzle, dir, own); if (f.breath) this.breath(p, dir, f.breath, f.muzzle); return; }
     if (w.kind === 'flame') return;
     const big = w.kind === 'shell' || w.kind === 'arc' || w.kind === 'rail' || w.kind === 'pellet';
     this.parts.add(p.x, p.y, p.z, { cell: CELL.burst + (Math.random() < 0.5 ? 0 : 1), life: big ? 0.12 : 0.06, size: big ? 2.6 : 1.3, color: w.color, bright: 2, add: 0.8 });
@@ -249,41 +107,132 @@ export class Fx {
       this.parts.add(p.x, p.y, p.z, { cell: CELL.puff + (i % 4), life: 0.5, size: 0.7, grow: 1.3, vx: dir.x * 5 + R(2), vy: 1 + R(1), vz: dir.z * 5 + R(2), drag: 3, color: 0xcfc4bb, end: 0x6d6478, step: true, alpha: 0.8 });
     }
   }
-  /** Fogonazo de ametralladora: nunca sale dos veces igual, por eso parece que titila. */
-  private muzzleFlash(p: THREE.Vector3, m: WeaponFx['muzzle']) {
-    const k = 0.75 + Math.random() * 0.5;
-    // Se adelanta hacia la cámara: visto desde atrás asoma alrededor del arma en vez de quedar tapado.
-    v.copy(this.eye).sub(p).normalize().multiplyScalar(m.lift).add(p);
-    const { x, y, z } = v;
-    this.parts.add(x, y, z, { cell: CELL.glow, life: m.life * 1.6, size: m.glow * k, color: m.color, bright: 0.28, add: 1 });
-    this.parts.add(x, y, z, { cell: CELL.burst + (Math.random() < 0.5 ? 0 : 1), life: m.life, size: m.size * k, color: m.color, bright: 2.2, add: 0.6 });
-  }
-  /** Chispas que saltan hacia atrás, por donde vino el tiro, y se abren. */
-  private sparkHit(x: number, y: number, z: number, m: WeaponFx['impact'], robot: boolean, dir: TracerDir) {
-    this.parts.add(x, y, z, { cell: CELL.burst + (Math.random() < 0.5 ? 0 : 1), life: 0.07, size: m.flash * (robot ? 1 : 0.75), color: m.color, bright: 2.2, add: 0.7 });
-    for (let i = 0; i < this.n(robot ? m.sparks : m.sparks * 0.6); i++) {
-      const back = m.speed * (0.25 + Math.random() * 0.5), s = m.speed * 0.75;
-      this.parts.add(x, y, z, { cell: CELL.spark, life: 0.18 + Math.random() * 0.2, size: 0.42, stretch: 3, vx: R(s) - dir.x * back, vy: 3 + R(s * 0.8) - dir.y * back, vz: R(s) - dir.z * back, gravity: 28, color: m.color, end: 0xff5a1c, bright: 2.4, add: 0.7 });
-    }
-    if (!robot) this.parts.add(x, y, z, { cell: CELL.dust, life: 0.45, size: 0.7, grow: 1.4, vx: -dir.x * 2, vy: 1.2, vz: -dir.z * 2, color: 0xd8c6b0, end: 0x86798a, step: true, alpha: 0.75 });
-  }
-  trail(x: number, y: number, z: number, w: WeaponDef) {
-    if (w.kind === 'rocket') {
-      this.parts.add(x, y, z, { cell: CELL.puff + Math.floor(Math.random() * 4), life: 0.55, size: 0.4, grow: 0.75, vx: R(0.6), vy: 0.6, vz: R(0.6), color: 0xf2d2b4, end: 0x77708a, step: true, alpha: 0.75 });
-    } else if (w.kind === 'arc' || w.kind === 'shell') {
-      this.parts.add(x, y, z, { cell: CELL.glow, life: 0.28, size: 1.1, grow: -0.8, color: w.color, bright: 1.4, add: 1 });
+  /** Fogonazo anguloso, un toque de luz real si está cerca y humo que se va con el tiro. */
+  private muzzleFlash(p: THREE.Vector3, m: WeaponFx['muzzle'], d: THREE.Vector3, own: boolean) {
+    this.flashes.add(p, d, m);
+    const far = this.eye.distanceTo(p);
+    if (own || far < 30) this.flash(p.x + d.x, p.y + 0.4, p.z + d.z, m.mid, m.light * (0.7 + Math.random() * 0.5) * this.flashes.power, 26);
+    if (far < 50 && Math.random() < 0.55 * this.density) {
+      this.parts.add(p.x + d.x, p.y + d.y, p.z + d.z, { cell: CELL.strand + Math.floor(Math.random() * 3), life: 0.34, size: 0.7, grow: 0.9, vx: d.x * 7 + R(1), vy: d.y * 7 + 1.2, vz: d.z * 7 + R(1), drag: 4, color: 0xd9cbbb, end: 0x6a6078, stretch: 0.5, alpha: 0.7, melt: true });
     }
   }
+  /** Humo que sube del caño caliente cuando se suelta el gatillo. */
+  barrelSmoke(x: number, y: number, z: number, heat: number) {
+    this.parts.add(x, y, z, { cell: CELL.strand + Math.floor(Math.random() * 3), life: 0.7 + heat * 0.6, size: 0.34, grow: 0.75, vx: R(0.35), vy: 1.7 + Math.random(), vz: R(0.35), drag: 0.5, color: 0xe3d8cc, end: 0x8a8296, stretch: 0.9, alpha: 0.3 + heat * 0.4, melt: true });
+  }
+  /** Una vaina que salta. `near`: la escucha quien juega. */
+  casing(p: THREE.Vector3, vx: number, vy: number, vz: number, near: boolean) { if (this.eye.distanceToSquared(p) < 45 * 45) this.shells.add(p, vx, vy, vz, near); }
+  /**
+   * Una bala contra chapa o piedra. Las chispas salen hacia donde rebotaría el tiro:
+   * de refilón, un abanico largo pegado a la superficie; de frente, una estrella abierta.
+   */
+  bulletHit(c: Contact, dir: THREE.Vector3, m: NonNullable<WeaponFx['impact']>, owner: Owner | null) {
+    const { p, n } = c, face = -dir.dot(n), graze = 1 - Math.min(1, Math.abs(face)), far = this.eye.distanceTo(p), k = far > 60 ? 0.4 : 1;
+    v.copy(dir).addScaledVector(n, 2 * Math.max(0, face)).normalize();
+    const metal = owner !== null, s = m.speed;
+    this.flashes.add(scl.copy(p).addScaledVector(n, 0.06), v, metal ? m.burst : m.chip, 1);
+    this.marks.add(c, owner, metal ? MARK.chapa : MARK.piedra, metal ? m.mark : m.mark * 1.7, metal ? 9 : 12);
+    const spread = 0.62 - graze * 0.38;
+    for (let i = this.n(m.sparks * k * (metal ? 1 : 0.35)); i > 0; i--) {
+      const q = s * (0.35 + Math.random() * 0.75), long = Math.random();
+      this.parts.add(p.x, p.y, p.z, {
+        cell: CELL.needle, life: 0.16 + long * 0.3, size: 0.24 + long * 0.16, stretch: 3 + graze * 2.5, gravity: 30, drag: 1.2,
+        vx: (v.x + n.x * 0.3 + R(spread)) * q, vy: (v.y + n.y * 0.3 + R(spread) + 0.15) * q, vz: (v.z + n.z * 0.3 + R(spread)) * q,
+        color: 0xfff0c0, end: 0xff4a12, bright: 2.6, add: 0.5,
+      });
+    }
+    if (metal) {
+      if (Math.random() < 0.45 * k) this.shard(p, n, v, 9, 0.24, 0xb9b2c4);
+      return;
+    }
+    // Piedra: polvo en pinceladas que sale de la pared, y cascotes que caen.
+    for (let i = this.n(2 * k); i > 0; i--) {
+      const q = 2.5 + Math.random() * 3.5;
+      this.parts.add(p.x + n.x * 0.3, p.y + n.y * 0.3, p.z + n.z * 0.3, { cell: CELL.dab + (i % 2), life: 0.5 + Math.random() * 0.35, size: 0.7, grow: 1.1, vx: (n.x + R(0.35)) * q, vy: (n.y + R(0.3) + 0.25) * q, vz: (n.z + R(0.35)) * q, drag: 3.5, stretch: 0.35, color: m.dust, end: 0x8d7f8c, alpha: 0.85, melt: true });
+    }
+    for (let i = this.n(3 * k); i > 0; i--) this.shard(p, n, v, 7, 0.2, m.dust);
+  }
+  private shard(p: THREE.Vector3, n: THREE.Vector3, out: THREE.Vector3, s: number, size: number, color: number) {
+    this.parts.add(p.x, p.y, p.z, { cell: CELL.shard + (Math.random() < 0.5 ? 0 : 1), life: 0.5 + Math.random() * 0.4, size: size * (0.7 + Math.random() * 0.8), vx: (n.x * 0.6 + out.x * 0.4 + R(0.5)) * s, vy: 2.5 + Math.random() * s * 0.6, vz: (n.z * 0.6 + out.z * 0.4 + R(0.5)) * s, gravity: 30, spin: R(16), color, end: 0x4a4152 });
+  }
+  /** Soplido al disparar: cada arma respira para un lado distinto. Fuego corto y humo pintado. */
+  private breath(p: THREE.Vector3, d: THREE.Vector3, b: NonNullable<WeaponFx['breath']>, m: FlashFx) {
+    if (this.eye.distanceTo(p) > 70) return;
+    const back = b.to === 'atras', o = back ? 2.4 : 0;
+    // La llamarada de atrás es la mitad que la de la boca.
+    if (back) this.flashes.add(v.copy(p).addScaledVector(d, -o), scl.copy(d).negate(), m, 0.62);
+    for (let i = this.n(b.n); i > 0; i--) {
+      const q = Math.random(), k = i % 2 ? 1 : -1, w = 5 + q * 9;
+      const [vx, vy, vz] = back ? [-d.x * w + R(2), R(1.2), -d.z * w + R(2)] : b.to === 'costados' ? [d.z * k * w + d.x * 5, R(1.5), -d.x * k * w + d.z * 5] : [d.x * 4 + R(2.4), 5 + q * 9, d.z * 4 + R(2.4)];
+      this.parts.add(p.x - d.x * o, p.y - d.y * o, p.z - d.z * o, { cell: CELL.puff + (i % 4), life: 0.4 + q * 0.4, size: b.size * (0.8 + q * 0.7), grow: b.size * 2.2, vx, vy, vz, drag: 5, stretch: 0.5, color: 0xffc78e, end: 0x6a5d7c, alpha: 0.9, melt: true });
+    }
+  }
+  /** Un proyectil con cuerpo en vuelo. Devuelve los metros que quedan hasta la próxima pincelada de humo. */
+  missile(b: BodyFx, x: number, y: number, z: number, vx: number, vy: number, vz: number, age: number, owed: number): number {
+    const s = Math.hypot(vx, vy, vz) || 1, dx = vx / s, dy = vy / s, dz = vz / s, back = b.size * TAIL[b.id], len = b.jet.length * (0.65 + Math.random() * 0.6) * Math.min(1, age * 12);
+    this.bodies.put(b.id, x, y, z, vx, vy, vz, b.size, age * b.spin * 6.28);
+    const ex = x - dx * back, ey = y - dy * back, ez = z - dz * back;
+    if (len > 0.1) this.tracers.draw(ex - dx * len, ey - dy * len, ez - dz * len, ex, ey, ez, b.jet, len, false);
+    const t = b.trail, far = this.eye.distanceToSquared(v.set(x, y, z)) > 80 * 80 ? 2 : 1, step = (t.every * far) / Math.max(0.5, this.density);
+    for (; owed > step; owed -= step) {
+      const o = back + b.jet.length * 0.4 + owed - step;
+      this.parts.add(x - dx * o, y - dy * o, z - dz * o, { cell: CELL.ribbon + (Math.random() < 0.5 ? 0 : 1), life: t.life * (0.7 + Math.random() * 0.6), size: t.size * far * (0.85 + Math.random() * 0.3), grow: t.grow, vx: dx * 2 + R(0.07), vy: dy * 2 + R(0.07), vz: dz * 2 + R(0.07), drag: 1.5, stretch: t.stretch, color: t.color, end: t.end, alpha: 0.9, melt: true });
+    }
+    return owed;
+  }
+  /**
+   * Estallido por etapas: destello anguloso, fuego con volumen, onda al ras, chispas y cascotes,
+   * y humo que sube y se deshace. `floor`: altura del piso debajo. `owner`: el robot que lo recibió.
+   */
+  blast(c: Contact, dir: THREE.Vector3, b: BlastFx, owner: Owner | null, floor: number) {
+    const { n } = c, far = this.eye.distanceTo(c.p), near = Math.min(1, Math.max(0.5, far / 26)), k = (far > 75 ? 0.45 : 1) / (1 + this.busy * 0.12);
+    this.busy++;
+    const hit = owner !== null, x = c.p.x + n.x * 0.5, y = c.p.y + n.y * 0.5, z = c.p.z + n.z * 0.5, r = b.radius * near * (hit ? 0.78 : 1), F = b.fire;
+    this.flash(x, y + 1, z, F.mid, 42 * b.radius * near * this.flashes.power, 9);
+    this.flashes.add(v.set(x, y, z), scl.set(n.x, n.y + 0.35, n.z).normalize(), b.flash, near);
+    // Sobre un robot el fuego dura menos: no puede taparlo.
+    const last = hit ? 0.7 : 1;
+    const puff = (ox: number, oy: number, oz: number, vx: number, vy: number, vz: number, size: number, life: number, fire: number, colors = F) =>
+      this.billows.add({ x: x + ox, y: y + oy, z: z + oz, vx, vy, vz, size, grow: size * 0.55, life: life * last, fire, drag: 4.5, rise: 5, colors });
+    for (let i = this.n(b.lumps * 1.5 * k), all = i; i > 0; i--) {
+      const q = Math.random(), a = (i / all) * 6.28 + R(0.4), cs = Math.cos(a), sn = Math.sin(a);
+      if (b.shape === 'erizo') {
+        // Un tercio se queda en el centro y le da cuerpo; el resto son las púas.
+        if (i <= all * 0.34) { puff(cs * r * 0.14, q * r * 0.2, sn * r * 0.14, cs * 3 + n.x * 4, 2 + q * 4, sn * 3 + n.z * 4, r * (0.3 + q * 0.1), 0.34 + q * 0.2, 0.72); continue; }
+        const up = R(1), s = r * (3 + q * 5);
+        puff(cs * r * 0.25, up * r * 0.25, sn * r * 0.25, (cs + n.x) * s, (up + n.y + 0.2) * s, (sn + n.z) * s, r * (0.17 + q * 0.17), 0.36 + q * 0.34, 0.6);
+      } else if (b.shape === 'onda') {
+        if (i <= all * 0.35) puff(cs * r * 0.2, q * r * 0.3, sn * r * 0.2, cs * 4 + n.x * 5, 4 + q * 9, sn * 4 + n.z * 5, r * (0.26 + q * 0.14), 0.45 + q * 0.3, 0.6);
+        else { const s = r * (5 + q * 3); puff(cs * r * 0.3, 0, sn * r * 0.3, cs * s + n.x * 4, 1 + q * 3, sn * s + n.z * 4, r * (0.13 + q * 0.12), 0.38 + q * 0.34, 0.55); }
+      } else {
+        const h = i / all;
+        if (i % 3) puff(cs * r * 0.18, h * r * 0.4, sn * r * 0.18, cs * 3, r * (1.5 + h * 7.5), sn * 3, r * (0.3 - h * 0.12 + q * 0.08), 0.6 + q * 0.5, 0.5);
+        else { const s = r * (4 + q * 2.5); puff(cs * r * 0.3, 0, sn * r * 0.3, cs * s, 1 + q * 2, sn * s, r * (0.15 + q * 0.1), 0.5 + q * 0.4, 0.3); }
+      }
+    }
+    for (let i = this.n(b.sparks * k); i > 0; i--) {
+      const s = 12 + Math.random() * 20, long = Math.random();
+      this.parts.add(x, y, z, { cell: CELL.needle, life: 0.25 + long * 0.4, size: 0.3 + long * 0.2, stretch: 4, gravity: 26, drag: 1, vx: (n.x * 0.5 + R(1)) * s, vy: (n.y * 0.5 + Math.random() * 0.9) * s, vz: (n.z * 0.5 + R(1)) * s, color: 0xfff0c0, end: 0xff4212, bright: 2.6, add: 0.5 });
+    }
+    // Contra un robot saltan pedazos de chapa; contra el piso, cascotes.
+    for (let i = this.n((hit ? b.debris * 0.6 + 4 : b.debris) * k); i > 0; i--) this.shard(v.set(x, y, z), n, scl.set(n.x - dir.x * 0.4, 0, n.z - dir.z * 0.4), hit ? 12 : 10 + b.radius, hit ? 0.42 : 0.34, hit ? [0xb9b2c4, 0x6d7288, 0xd9973f][i % 3] : 0xa8978c);
+    const low = y - floor < Math.max(3.75, b.radius * 1.5);
+    if (low) {
+      this.wave(x, floor + 0.02, z, b.radius * (b.shape === 'onda' ? 3.1 : 2.3), F.mid, b.shape === 'columna' ? 0.5 : 0.36, true);
+      // Estalló cerca del piso pero contra otra cosa: la quemadura igual queda abajo.
+      if (floor < 0.01 && (hit || n.y < 0.5)) { this.burn.p.set(x, 0.08, z); this.burn.lp.copy(this.burn.p); this.marks.add(this.burn, null, MARK.quemado, b.scorch * 0.8, 11); }
+    }
+    if (c.room > 0.3) this.marks.add(c, owner, MARK.quemado, Math.min(hit ? 1.3 : b.scorch, c.room * 2), hit ? 9 : 14);
+    if (owner && c.piece) { if (this.wounds.length > 11) this.wounds.shift(); this.wounds.push({ piece: c.piece, at: c.lp.clone(), owner, t: 0 }); }
+  }
+  /** Contacto de sobra para la quemadura del piso. */
+  private burn: Contact = newContact();
   flame(x: number, y: number, z: number, vx: number, vy: number, vz: number, life: number) {
     this.parts.add(x, y, z, {
       cell: CELL.flame + (Math.random() < 0.5 ? 0 : 1), life, size: 0.7, grow: 3, vx, vy, vz, drag: 0.6, color: 0xffd27a, end: 0xc23a1c, bright: 1.7, add: 0.55, spin: R(5), step: true,
     });
   }
-  /** `dir`: hacia dónde viajaba el tiro, normalizado. */
-  impact(x: number, y: number, z: number, w: WeaponDef | null, robot: boolean, dir: TracerDir) {
-    const f = w && WEAPON_FX[w.id];
-    if (f) return this.sparkHit(x, y, z, f.impact, robot, dir);
-    if (w?.splash) return this.explosion(x, y, z, w.splash * 0.62, w.color);
+  impact(x: number, y: number, z: number, w: WeaponDef | null, robot: boolean) {
     if (w?.kind === 'flame') {
       if (Math.random() < 0.4) this.parts.add(x, y, z, { cell: CELL.flame, life: 0.35, size: 1, grow: 1.2, vy: 3, color: 0xffb45a, end: 0xa03020, bright: 1.4, add: 0.5, step: true });
       return;
@@ -344,7 +293,7 @@ export class Fx {
   }
 
   /** Proyectiles del cuadro actual: se vuelven a cargar todos cada vez. */
-  beginStreaks() { this.nStreaks = 0; this.tracers.begin(); }
+  beginStreaks() { this.nStreaks = 0; this.tracers.begin(); this.bodies.begin(); }
   streak(x: number, y: number, z: number, vx: number, vy: number, vz: number, w: WeaponDef) {
     if (this.nStreaks >= 690 || w.kind === 'flame') return;
     const t = SHAPE[w.kind] ?? SHAPE.bullet;
@@ -373,11 +322,19 @@ export class Fx {
       if (u >= 1) { w.mesh.visible = false; continue; }
       w.mesh.scale.setScalar(w.r); w.mesh.material.uniforms.u.value = u;
     }
-    this.tracers.update(dt);
-    for (const l of this.lights) l.intensity *= Math.exp(-dt * 11);
+    this.tracers.update(dt); this.bodies.end(); this.billows.update(dt);
+    this.busy *= Math.exp(-dt * 3);
+    for (const w of this.wounds) {
+      w.t += dt;
+      if (w.owner.gone || w.owner.faded || !w.owner.root.visible || Math.random() > dt * 9 * (1 - w.t / 1.6) * this.density) continue;
+      w.piece.localToWorld(v.copy(w.at)); this.barrelSmoke(v.x, v.y, v.z, 0.9);
+    }
+    if (this.wounds.length && this.wounds[0].t > 1.6) this.wounds.shift();
+    this.flashes.update(dt); this.shells.update(dt); this.marks.update(dt);
+    this.lights.forEach((l, i) => { l.intensity *= Math.exp(-dt * this.fade[i]); });
     this.parts.update(dt);
   }
-  dispose() { this.streaks.dispose(); this.tracers.dispose(); this.parts.clear(); this.beams.length = 0; }
+  dispose() { this.streaks.dispose(); this.tracers.dispose(); this.flashes.dispose(); this.shells.dispose(); this.marks.dispose(); this.billows.dispose(); this.bodies.dispose(); this.parts.clear(); this.beams.length = 0; }
 }
 /** Ancho, largo y brillo de cada tipo de proyectil. */
 const SHAPE: Record<string, [number, number, number]> = {

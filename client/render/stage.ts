@@ -5,7 +5,7 @@ export type Quality = 'baja' | 'media' | 'alta';
 interface Preset { ratio: number; samples: number; shadow: number; brush: number; bloom: boolean }
 const PRESETS: Record<Quality, Preset> = {
   baja: { ratio: 0.75, samples: 0, shadow: 1024, brush: 0, bloom: false },
-  media: { ratio: 1, samples: 2, shadow: 1536, brush: 2, bloom: true },
+  media: { ratio: 1, samples: 2, shadow: 1536, brush: 1, bloom: false },
   alta: { ratio: 1.25, samples: 4, shadow: 2560, brush: 3, bloom: true },
 };
 
@@ -69,6 +69,10 @@ export class Stage {
   /** Escala que se ajusta sola si la placa no llega. */
   private dyn = 1;
   private slow = 0;
+  /** Escalones de ahorro ya bajados, y segundos seguidos sin problemas. */
+  private eased = 0;
+  private calm = 0;
+  private retries = 2;
   private fixed: [number, number] | null = null;
   private quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2));
   private quadScene = new THREE.Scene();
@@ -101,9 +105,8 @@ export class Stage {
   setQuality(q: Quality) {
     this.quality = q;
     this.preset = PRESETS[q];
-    this.dyn = 1;
-    this.mPaint.defines.R = this.preset.brush;
-    this.mPaint.needsUpdate = true;
+    this.dyn = 1; this.eased = 0; this.slow = 0; this.calm = 0; this.retries = 2;
+    this.setBrush(this.preset.brush);
     this.resize();
   }
   /** Tamaño fijo para dibujar retratos. Con 0 vuelve al de la ventana. */
@@ -165,10 +168,21 @@ export class Stage {
       this.blit(this.mBlur, t[0]);
     }
   }
-  /** Baja la resolución si el juego se arrastra durante un par de segundos. */
+  /** Cuántos efectos conviene generar ahora, de 0 a 1. */
+  get fxLoad() { return { baja: 0.4, media: 0.8, alta: 1 }[this.quality] * [1, 0.7, 0.45][Math.min(2, this.eased)]; }
+  /**
+   * Si el juego se arrastra un par de segundos, ahorra de a un escalón: primero efectos,
+   * después el filtro de pintura y al final resolución. Los efectos vuelven si sobra aire.
+   */
   watch(dt: number) {
     if (document.hidden || dt > 0.25) return;
-    this.slow = Math.max(0, this.slow + (dt > 1 / 42 ? dt : -dt * 1.5));
-    if (this.slow > 2.5 && this.dyn > 0.55) { this.dyn -= 0.12; this.slow = 0; this.resize(); }
+    this.slow = Math.max(0, this.slow + (dt > 1 / 48 ? dt : -dt * 1.5));
+    this.calm = dt > 1 / 48 ? 0 : this.calm + dt;
+    if (this.slow > 1.8) {
+      this.slow = 0;
+      if (this.eased < 3) { this.eased++; if (this.eased === 3) this.setBrush(0); }
+      else if (this.dyn > 0.55) { this.dyn -= 0.12; this.resize(); }
+    } else if (this.calm > 15 && this.eased > 0 && this.eased < 3 && this.retries > 0) { this.eased--; this.retries--; this.calm = 0; }
   }
+  private setBrush(r: number) { this.mPaint.defines.R = r; this.mPaint.needsUpdate = true; }
 }
