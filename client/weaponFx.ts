@@ -122,4 +122,27 @@ export const WEAPON_FX: Partial<Record<WeaponId, WeaponFx>> = {
       },
     },
   },
+  // Chico, rabioso y rojo: muchos golpes cortos y puntiagudos.
+  avispero: {
+    category: 'explosivo',
+    muzzle: { size: 2.3, life: 0.1, core: 0xfff0d0, mid: 0xff9a3c, edge: 0xd8321a, lift: 1, light: 80 },
+    punch: 0.45, casing: false, kick: 1.1, breath: { to: 'atras', n: 4, size: 0.42 },
+    body: {
+      id: 'cohete', size: 1.15, spin: 2.2,
+      jet: { length: 2.6, width: 0.2, min: 0.0022, glint: 0, core: 0xfff2c8, edge: 0xff5a1e, bright: 2.6 },
+      trail: { every: 0.95, size: 0.42, grow: 0.55, life: 0.4, stretch: 4.6, color: 0xffc48c, end: 0x6d6282 },
+    },
+    blast: {
+      shape: 'erizo', radius: 2.1, lumps: 8, sparks: 10, debris: 4, scorch: 2.9, shake: 0.34,
+      flash: { size: 3.9, life: 0.09, core: 0xfffbe6, mid: 0xffb648, edge: 0xe8401a, lift: 3 },
+      fire: { core: 0xffe9a8, mid: 0xff8426, edge: 0xb4240e, smoke: 0x6e5f7c },
+    },
+    sound: {
+      shot: { file: 'avispero-disparo', vol: 0.5, pitch: 0.07, swing: 0.12, voices: 5, gap: 0.05, layers: [{ noise: 'bandpass', q: 0.9, from: 500, to: 2100, len: 0.34, vol: 1.1 }, { noise: 'lowpass', from: 900, to: 120, len: 0.2, vol: 1.2 }] },
+      fly: { file: 'avispero-motor', vol: 0.3, pitch: 0, swing: 0, voices: 5, gap: 0, layers: [{ noise: 'bandpass', q: 0.8, from: 700, to: 690, len: 1, vol: 0.5 }] },
+      blast: { file: 'avispero-explosion', vol: 0.6, pitch: 0.09, swing: 0.15, voices: 5, gap: 0.04, layers: [{ noise: 'lowpass', from: 1900, to: 90, len: 0.5, vol: 1.4 }, { tone: 'sine', from: 120, to: 32, len: 0.45, vol: 1.2 }] },
+      robot: { file: 'explosivo-chapa', vol: 0.42, pitch: 0.1, swing: 0.15, voices: 3, gap: 0.06, layers: [{ tone: 'triangle', from: 420, to: 390, len: 0.3, vol: 0.5 }, { tone: 'sine', from: 1130, to: 1100, len: 0.25, vol: 0.3 }] },
+      wall: { file: 'explosivo-cascotes', vol: 0.3, pitch: 0.1, swing: 0.2, voices: 3, gap: 0.08, layers: [{ noise: 'bandpass', q: 0.7, from: 1300, to: 500, len: 0.5, vol: 0.5 }] },
+    },
+  },
 };
