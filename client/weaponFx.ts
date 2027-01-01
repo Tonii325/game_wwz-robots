@@ -242,4 +242,25 @@ export const WEAPON_FX: Partial<Record<WeaponId, WeaponFx>> = {
       wall: { file: 'aguja-piedra', vol: 0.36, pitch: 0.1, swing: 0.2, voices: 3, gap: 0.05, layers: [{ noise: 'bandpass', q: 0.8, from: 1300, to: 400, len: 0.2, vol: 1 }, { noise: 'highpass', from: 4000, to: 2600, len: 0.4, vol: 0.3 }] },
     },
   },
+  // Nervioso y eléctrico: un latigazo quebrado, siempre al mismo pulso.
+  arco: {
+    category: 'energia',
+    muzzle: { size: 1.7, life: 0.07, core: 0xffffff, mid: 0x6fe6ff, edge: 0x1f7fe0, lift: 0.9, light: 60 },
+    punch: 0.32, casing: false, kick: 0.8,
+    charge: { style: 'horquilla', time: 0.5, size: 0.4 },
+    energy: {
+      length: 5.2, sway: 0.62,
+      main: { width: 0.16, min: 0.0042, core: 0xf6ffff, edge: 0x2fb4ff, bright: 2.5 },
+      arc: { width: 0.04, min: 0.0012, core: 0xdffbff, edge: 0x2a90ff, bright: 2 },
+    },
+    melt: {
+      burst: { size: 1.5, life: 0.08, core: 0xffffff, mid: 0x86ecff, edge: 0x2a7cf0, lift: 0.4 },
+      drops: 0, sparks: 5, crawl: 4, mark: 1.15, scar: 'rayo', push: 0.26, dust: 0xc4bcc0,
+    },
+    sound: {
+      shot: { file: 'arco-disparo', vol: 0.42, pitch: 0.07, swing: 0.14, voices: 5, gap: 0.04, layers: [{ tone: 'sawtooth', from: 980, to: 150, len: 0.16, vol: 0.5 }, { noise: 'highpass', from: 3800, to: 2000, len: 0.12, vol: 0.8 }, { tone: 'sine', from: 180, to: 60, len: 0.1, vol: 0.7 }] },
+      robot: { file: 'arco-chapa', vol: 0.34, pitch: 0.09, swing: 0.16, voices: 4, gap: 0.05, layers: [{ tone: 'triangle', from: 900, to: 860, len: 0.16, vol: 0.4 }, { noise: 'highpass', from: 5000, to: 3200, len: 0.18, vol: 0.5 }] },
+      wall: { file: 'arco-piedra', vol: 0.24, pitch: 0.12, swing: 0.2, voices: 3, gap: 0.05, layers: [{ noise: 'bandpass', q: 0.8, from: 2600, to: 700, len: 0.14, vol: 0.9 }] },
+    },
+  },
 };
