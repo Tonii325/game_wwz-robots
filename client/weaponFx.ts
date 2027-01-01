@@ -167,4 +167,27 @@ export const WEAPON_FX: Partial<Record<WeaponId, WeaponFx>> = {
       wall: { file: 'explosivo-cascotes', vol: 0.42, pitch: 0.1, swing: 0.2, voices: 3, gap: 0.08, layers: [{ noise: 'bandpass', q: 0.7, from: 1200, to: 400, len: 0.6, vol: 0.6 }] },
     },
   },
+  // Lento y enorme: silba al caer y levanta una columna de tierra y fuego.
+  mortero: {
+    category: 'explosivo',
+    muzzle: { size: 3.6, life: 0.14, core: 0xfff0c8, mid: 0xffa63e, edge: 0xb8421c, lift: 1, light: 110 },
+    punch: 0.9, casing: false, kick: 2, breath: { to: 'arriba', n: 5, size: 0.75 },
+    body: {
+      id: 'bomba', size: 1.35, spin: 1.1,
+      jet: { length: 1.9, width: 0.2, min: 0.002, glint: 0, core: 0xffe6a0, edge: 0xff6a20, bright: 2.2 },
+      trail: { every: 1.1, size: 0.6, grow: 0.8, life: 0.56, stretch: 3.4, color: 0xcdb39c, end: 0x4f4764 },
+    },
+    blast: {
+      shape: 'columna', radius: 4.2, lumps: 14, sparks: 12, debris: 12, scorch: 7, shake: 0.72,
+      flash: { size: 8, life: 0.13, core: 0xfffbe0, mid: 0xffb84a, edge: 0xd2501a, lift: 5 },
+      fire: { core: 0xffecb0, mid: 0xff922e, edge: 0xa03414, smoke: 0x73626c },
+    },
+    sound: {
+      shot: { file: 'mortero-disparo', vol: 0.7, pitch: 0.05, swing: 0.08, voices: 3, gap: 0.05, layers: [{ tone: 'sine', from: 210, to: 48, len: 0.3, vol: 1.6 }, { noise: 'lowpass', from: 700, to: 120, len: 0.25, vol: 1 }] },
+      fly: { file: 'mortero-silbido', vol: 0.16, pitch: 0, swing: 0, voices: 3, gap: 0, layers: [{ tone: 'sine', from: 1150, to: 1150, len: 1, vol: 0.3 }] },
+      blast: { file: 'mortero-explosion', vol: 0.9, pitch: 0.05, swing: 0.1, voices: 3, gap: 0.05, layers: [{ noise: 'lowpass', from: 1500, to: 55, len: 1.2, vol: 1.5 }, { tone: 'sine', from: 90, to: 24, len: 1, vol: 1.5 }] },
+      robot: { file: 'explosivo-chapa', vol: 0.5, pitch: 0.1, swing: 0.12, voices: 3, gap: 0.06, layers: [{ tone: 'triangle', from: 320, to: 290, len: 0.4, vol: 0.5 }] },
+      wall: { file: 'explosivo-cascotes', vol: 0.5, pitch: 0.1, swing: 0.2, voices: 3, gap: 0.08, layers: [{ noise: 'bandpass', q: 0.7, from: 1000, to: 350, len: 0.8, vol: 0.7 }] },
+    },
+  },
 };
