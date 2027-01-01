@@ -7,7 +7,7 @@ import { brushTexture } from './paint.ts';
 import type { Contact } from './surface.ts';
 
 const MAX = 240;
-export const MARK = { chapa: 0, piedra: 1, quemado: 2 } as const;
+export const MARK = { chapa: 0, piedra: 1, quemado: 2, fundido: 3, rayo: 4 } as const;
 /** De quién es la pieza: si el robot ya no está, su marca tampoco. */
 export interface Owner { root: THREE.Object3D; gone: boolean; faded: boolean }
 interface Mark { on: boolean; owner: Owner | null; piece: THREE.Object3D | null; local: THREE.Matrix4; t: number; life: number; kind: number; seed: number }
@@ -51,6 +51,29 @@ export class Marks {
             float hot = exp(-vI.z * 2.6);
             if (r < hole) c.rgb = mix(c.rgb, mix(vec3(0.7, 0.06, 0.02), vec3(2.2, 0.75, 0.15), smoothstep(0.45, 1.0, hot + n * 0.4)), smoothstep(0.06, 0.4, hot));
             else if (r < lip) c.rgb += vec3(0.55, 0.12, 0.02) * hot;
+          } else if (vI.x > 3.5) {
+            // Descarga: ramas quebradas que salen del centro. Nacen encendidas y quedan de hollín.
+            float s = a * 7.0 + (texture2D(uBrush, vec2(r * 0.42 + vI.y, vI.y)).r - 0.5) * 1.5, j = mod(floor(s), 7.0), len = 0.45 + h(j + 9.0) * 0.55;
+            float t = a * 17.0 + (texture2D(uBrush, vec2(r * 0.6 - vI.y, vI.y * 2.0)).r - 0.5) * 2.4;
+            float ray = step(abs(fract(s) - 0.5) * r, 0.055 * (1.0 - r / len)), twig = step(abs(fract(t) - 0.5) * r, 0.035 * (1.0 - r)) * step(0.3, r) * step(0.45, h(mod(floor(t), 17.0) + 30.0));
+            if (r > 0.13 + n * 0.16 && ray + twig < 0.5) discard;
+            float hot = exp(-vI.z * 3.2);
+            c = vec4(mix(vec3(0.03, 0.022, 0.055), vec3(0.45, 1.9, 2.7), smoothstep(0.1, 0.7, hot + n * 0.3)), 0.85);
+          } else if (vI.x > 2.5) {
+            // Metal fundido: un hueco que brilla y chorrea hacia abajo mientras se enfría del borde al centro.
+            float R = 0.2 + e * 0.17 + n * 0.1, flow = 1.0 - exp(-vI.z * 1.5), drip = 0.0;
+            for (int d = 0; d < 3; d++) {
+              float g = float(d), x = (h(g + 50.0) - 0.5) * 0.44 + n * 0.05, L = R * 0.7 + flow * (0.15 + 0.4 * h(g + 60.0)), w = 0.045 + 0.03 * h(g + 70.0);
+              w *= 0.7 + 0.6 * smoothstep(0.55, 1.0, -q.y / L);
+              if (q.y < 0.0 && -q.y < L && abs(q.x - x) < w) drip = 1.0;
+            }
+            float T = exp(-vI.z * 0.52) * 1.15 + n * 0.45 - (drip > 0.5 && r > R ? 0.1 + flow * 0.12 : r / R * 0.22);
+            vec3 cold = mix(vec3(0.045, 0.03, 0.06), vec3(0.3, 0.25, 0.3), smoothstep(0.0, 0.35, lit * 0.3 + n));
+            vec3 glow = T > 0.82 ? vec3(2.9, 2.35, 1.35) : T > 0.52 ? vec3(2.5, 0.95, 0.14) : T > 0.24 ? vec3(1.35, 0.17, 0.03) : T > 0.12 ? vec3(0.4, 0.035, 0.02) : cold;
+            if (r < R || drip > 0.5) c = vec4(glow, 0.97);
+            // Alrededor, el color que toma el acero recalentado: paja y después violeta.
+            else if (r < R + 0.13 + n * 0.3) c = vec4(vec3(0.42, 0.2, 0.07) * (0.5 + T), 0.6);
+            else if (r < R + 0.27 + n * 0.5) c = vec4(vec3(0.1, 0.05, 0.2), 0.5);
           } else if (vI.x > 1.5) {
             // Quemadura: hollín espeso al medio y lenguetazos hacia afuera, con brasas que se apagan.
             float s = a * 23.0, j = floor(s), ray = mix(h(j), h(mod(j + 1.0, 23.0)), fract(s));
@@ -77,7 +100,7 @@ export class Marks {
     const o = this.list[this.next];
     this.next = (this.next + 1) % this.limit;
     o.on = true; o.owner = owner; o.piece = c.piece; o.t = 0; o.life = life * (0.85 + Math.random() * 0.3); o.kind = kind; o.seed = Math.random() * 8;
-    q.setFromUnitVectors(z, c.ln).multiply(r.setFromAxisAngle(z, c.piece ? 0 : Math.random() * 6.28));
+    q.setFromUnitVectors(z, c.ln).multiply(r.setFromAxisAngle(z, c.piece || kind === MARK.fundido ? 0 : Math.random() * 6.28));
     // Las armas llevan escala: se compensa para que la marca mida siempre lo mismo.
     const k = c.piece ? 1 / c.piece.matrixWorld.getMaxScaleOnAxis() : 1;
     o.local.compose(p.copy(c.lp).addScaledVector(c.ln, 0.025 * k), q, s.setScalar(size * k * (0.8 + Math.random() * 0.45)));

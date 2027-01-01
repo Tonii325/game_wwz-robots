@@ -213,6 +213,11 @@ class Audio {
       case 'flame': this.hiss(o, 'lowpass', 900 * r, 420, 0.2, v * 0.55); break;
     }
   }
+  /** Energía que se junta antes del tiro. Dura lo que falta para que el arma esté lista. */
+  charge(w: WeaponDef, at: At, own: boolean) {
+    const s = WEAPON_FX[w.id]?.sound.charge;
+    if (s && this.only !== 'impacto') this.play(s, at, own);
+  }
   /** Un tiro que llegó. Los propios se oyen siempre un poco: confirman que pegaste. */
   impact(w: WeaponDef, at: { x: number; z: number }, robot: boolean, own: boolean) {
     if (this.only === 'disparo') return;

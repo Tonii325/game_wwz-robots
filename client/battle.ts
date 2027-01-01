@@ -228,7 +228,6 @@ export class Battle {
     for (const h of s.hits) {
       const p = this.shots.get(h.id), mine = p?.owner === this.you;
       if (p) this.drop(p);
-      if (p?.w.kind === 'rail') this.fx.beam(v1.set(p.ox, p.oy, p.oz), v2.set(h.x, h.y, h.z), p.w.color, 0.17, 0.35);
       const f = p && WEAPON_FX[p.w.id];
       if (p && f) {
         // Una pared frena la bala dibujada antes que la del servidor: ahí la dirección sale de su recorrido.
@@ -236,11 +235,13 @@ export class Battle {
         if (v3.lengthSq() < 1) v3.set(h.x - p.sx, h.y - p.sy, h.z - p.sz);
         v3.normalize();
         const u = h.robot ? this.victim(p, h, s) : undefined;
-        if (u && hitRobot(u.view.pieces, v1.set(h.x, h.y, h.z).add(this.lagOf(u, v2)), v3, touch)) u.view.struck(v3, 0.22);
+        if (u && hitRobot(u.view.pieces, v1.set(h.x, h.y, h.z).add(this.lagOf(u, v2)), v3, touch)) u.view.struck(v3, f.melt?.push ?? 0.22);
         else hitWorld(this.world.map, h.x, h.y, h.z, v3, touch);
         const { x, y, z } = touch.p, owner = touch.piece ? u!.view : null;
         if (f.tracer && !p.ended) this.fx.tracers.finish(p.sx, p.sy, p.sz, x, y, z, f.tracer);
         if (f.impact) this.fx.bulletHit(touch, v3, f.impact, owner);
+        if (f.energy) this.fx.beamDone(f.energy, p.sx, p.sy, p.sz, x, y, z);
+        if (f.melt && f.energy) this.fx.energyHit(touch, v3, f.melt, f.energy, owner);
         if (f.blast) {
           this.fx.blast(touch, v3, f.blast, owner, groundAt(this.world.map, x, z, y));
           this.addShake(f.blast.shake * clamp(1 - this.distTo(h) / 60, 0, 1));
@@ -347,14 +348,13 @@ export class Battle {
         }
       }
     } else if (e.special) audio.shot(w, u, u.own, u.i);
-    const keep = w.kind === 'rail';
     const old = this.shots.get(e.id);
     if (old) this.drop(old);
     const p = this.spare.pop() ?? ({} as Shot);
     p.owner = e.owner; p.id = e.id; p.w = w; p.x = e.x; p.y = e.y; p.z = e.z; p.vx = e.vx; p.vy = e.vy; p.vz = e.vz;
     p.left = w.kind === 'arc' ? 400 : w.range * 1.12; p.target = e.target; p.age = 0; p.puff = 0; p.ended = false;
     p.sx = e.x + ox; p.sy = e.y + oy; p.sz = e.z + oz;
-    p.ox = keep ? p.sx : ox; p.oy = keep ? p.sy : oy; p.oz = keep ? p.sz : oz;
+    p.ox = ox; p.oy = oy; p.oz = oz;
     this.shots.set(e.id, p);
   }
   private drop(p: Shot) { if (this.shots.delete(p.id)) this.spare.push(p); }
@@ -558,6 +558,7 @@ export class Battle {
     for (const g of u.view.guns) if (g.heat > 0.3 && g.idle > 0.12 && Math.random() < dt * 22 * g.heat * this.fx.density && this.distTo(u) < 60) {
       g.node.localToWorld(v1.copy(g.muzzle)); this.fx.barrelSmoke(v1.x, v1.y, v1.z, g.heat);
     }
+    this.charge(u, dt);
     const c = m.uTint.value;
     if (f & P.F_PROTECTED) c.setRGB(0.5, 0.75, 0.9).multiplyScalar(0.6 + 0.4 * Math.sin(now * 9));
     else if (f & P.F_CORAZA) c.setRGB(0.95, 0.55, 0.15);
@@ -580,6 +581,29 @@ export class Battle {
       u.dome.material.uniforms.t.value = now;
       u.dome.material.uniforms.k.value = 0.5 + 0.7 * Math.min(1, u.shield / 5500) + u.flash * 2;
     } else if (u.dome) u.dome.visible = false;
+  }
+  /** Anticipación de las armas de energía. Sale del tiempo que pasó desde el último tiro de cada cañón; a un robot en la niebla no lo delata. */
+  private charge(u: Unit, dt: number) {
+    if (u.view.faded && !u.own) return;
+    for (const [i, g] of u.view.guns.entries()) {
+      const f = WEAPON_FX[g.weapon], ch = f?.charge, e = f?.energy;
+      if (!f || !ch || !e) continue;
+      const w = WEAPONS[g.weapon], cycle = w.interval / (u.flags & P.F_OVER ? 1.45 : 1), k = clamp(1 - (cycle - g.idle) / ch.time, 0, 1);
+      if (k <= 0) continue;
+      if (!g.charged) { g.charged = true; audio.charge(w, u, u.own); }
+      const r = g.node.scale.x;
+      if (ch.style === 'horquilla') {
+        // El arco trepa por las púas: al llegar arriba, sale el tiro. En reposo sube despacio, de a ratos.
+        const rest = g.idle - cycle, up = rest > 0.25 ? (rest * 0.55 + i * 0.37) % 2 : k;
+        if (up > 1) continue;
+        const z = 0.85 + up * 1.08, x = 0.47 - Math.abs(up - 0.25) * 0.36;
+        g.node.localToWorld(v1.set(-x, 0.02, z)); g.node.localToWorld(v2.set(x, 0.02, z));
+      } else {
+        g.node.localToWorld(v1.copy(g.muzzle));
+        if (k < 1) u.view.lightUp(v1, f.muzzle.mid, k * k * 0.3 * store.flashes);
+      }
+      this.fx.charge(ch, e, v1, v2, k, r, i * 2.3 + u.i * 0.7, dt);
+    }
   }
   private moveShots(dt: number) {
     this.fx.beginStreaks();
@@ -605,17 +629,22 @@ export class Battle {
       if (wall || p.left <= 0) {
         if (look?.tracer && !p.ended) { const k = Math.exp(-p.age * 9); this.fx.tracers.finish(p.sx, p.sy, p.sz, p.x + p.ox * k, p.y + p.oy * k, p.z + p.oz * k, look.tracer); }
         p.ended = true;
-        if (w.kind === 'rail' && p.left <= 0) { this.fx.beam(v1.set(p.ox, p.oy, p.oz), v2.set(p.x, p.y, p.z), w.color, 0.12, 0.3); this.drop(p); }
-        else if (p.left <= 0 || p.age > 1) this.drop(p);
+        // El haz espera entero la confirmación. Si no le pegó a nada, se deshace en el aire.
+        const lost = p.left <= 0 || p.age > 1;
+        if (look?.energy?.beam) {
+          if (lost) this.fx.beamDone(look.energy, p.sx, p.sy, p.sz, p.x, p.y, p.z);
+          else this.fx.energy(look.energy, p.sx, p.sy, p.sz, p.x, p.y, p.z, p.id);
+        }
+        if (lost) this.drop(p);
         if (wall) { p.vx = p.vy = p.vz = 0; p.target = NO_TARGET; p.left -= dt * 40; }
         continue;
       }
       p.x = nx; p.y = ny; p.z = nz;
-      if (w.kind === 'rail') continue;
       // Sale de la boca del cañón y se acomoda a la trayectoria real.
       const k = Math.exp(-p.age * 9), x = nx + p.ox * k, y = ny + p.oy * k, z = nz + p.oz * k;
       if (p.ended) continue;
       if (look?.tracer) this.fx.tracers.draw(p.sx, p.sy, p.sz, x, y, z, look.tracer);
+      if (look?.energy) this.fx.energy(look.energy, p.sx, p.sy, p.sz, x, y, z, p.id);
       if (look?.body) {
         p.puff = this.fx.missile(look.body, x, y, z, p.vx, p.vy, p.vz, p.age, p.puff + Math.hypot(p.vx, p.vy, p.vz) * dt);
         audio.fly(p.id, w, x, y, z, p.vx, p.vy, p.vz);

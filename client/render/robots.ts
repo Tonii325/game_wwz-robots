@@ -25,6 +25,9 @@ export interface Gun { node: THREE.Group; muzzle: THREE.Vector3; recoil: number;
   heat: number; hot: boolean; idle: number;
   /** Cuánto se tuerce con este tiro. */
   twist: number;
+  weapon: WeaponId;
+  /** Ya sonó la carga de este tiro. */
+  charged: boolean;
 }
 const MUZZLE_TIME = 0.07;
 
@@ -137,7 +140,7 @@ export class RobotView {
         barrel.castShadow = barrel.receiveShadow = true; barrel.position.set(...at); body.add(barrel);
       }
       this.torso.add(node);
-      this.guns.push({ node, muzzle: new THREE.Vector3(0, 0, gun.muzzle), recoil: 0, group: e.g, barrel, rate: 0, heat: 0, hot: !!barrel, idle: 9, twist: 0 });
+      this.guns.push({ node, muzzle: new THREE.Vector3(0, 0, gun.muzzle), recoil: 0, group: e.g, barrel, rate: 0, heat: 0, hot: !!barrel, idle: 9, twist: 0, weapon: e.w, charged: true });
     });
   }
 
@@ -159,7 +162,7 @@ export class RobotView {
     if (!g) return;
     g.recoil = Math.min(Math.max(1, power * 0.8), g.recoil + (g.hot ? 0.75 : 0.55) * power);
     g.twist = Math.random() - 0.5;
-    g.rate = 26; g.idle = 0;
+    g.rate = 26; g.idle = 0; g.charged = false;
     if (g.hot) g.heat = Math.min(1, g.heat + 0.04);
     this.life.fire = 1;
     const side = Math.sign(g.node.position.x);
@@ -175,6 +178,7 @@ export class RobotView {
   /** Ilumina el robot con su propio fogonazo. */
   lightUp(at: THREE.Vector3, color: number, k: number) {
     const u = this.mat.paint;
+    if (k < u.uMuzzle.value.w) return;
     u.uMuzzle.value.set(at.x, at.y, at.z, k); u.uMuzzleColor.value.set(color).multiplyScalar(3.2);
   }
 

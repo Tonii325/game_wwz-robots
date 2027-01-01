@@ -21,6 +21,9 @@ Las grabaciones de `client/sonidos/` salen de bibliotecas **CC0** (dominio públ
 | `mortero-explosion-1` a `3` | Explosiones graves, con un chasquido de AK-47 | Red Library y The Free Firearm Sound Library |
 | `explosivo-chapa-1` a `4` | Golpes de metal pesado | Red Library |
 | `explosivo-cascotes-1` a `3` | Golpes secos encadenados y caída de escombros | Red Library |
+| `aguja-carga-1` a `3` | Pistola de rayos que sube de tono, zumbido de tubo eléctrico y herramienta eléctrica | Red Library |
+| `aguja-disparo-1` a `4` | Chasquido de AK-47, trueno, Mosin Nagant grave y la pistola de rayos al revés | Red Library y The Free Firearm Sound Library |
+| `aguja-chapa-1` a `3`, `aguja-piedra-1` a `3` | Metal o piedra, más vapor que chilla | Red Library y The Free Firearm Sound Library |
 
 - **The Free Firearm Sound Library**, CC0: <https://opengameart.org/content/the-free-firearm-sound-library>
 - **Red Library**, CC0, en Internet Archive: por ejemplo <https://archive.org/details/Red_Library_Explosions>

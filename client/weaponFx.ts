@@ -6,6 +6,7 @@
 import type { WeaponId } from '../shared/weapons.ts';
 import type { FireFx } from './render/billows.ts';
 import type { BodyId } from './render/bodies.ts';
+import type { BoltFx } from './render/bolts.ts';
 import type { FlashFx } from './render/flashes.ts';
 
 /** Una capa de sonido: ruido filtrado o un tono, que va de `from` a `to` hercios mientras se apaga. */
@@ -57,8 +58,37 @@ export interface BlastFx {
   /** Cuánto sacude la cámara si cae al lado, de 0 a 1. */
   shake: number;
 }
+/** Tiro de energía. Con `beam` es un haz entero de la boca al blanco; sin él, un rayo corto que viaja. */
+export interface EnergyFx {
+  /** Segundos que queda el haz deshaciéndose. */
+  beam?: { life: number };
+  /** Cinta principal, y los arcos finos que la rodean o salen del golpe. */
+  main: BoltFx; arc: BoltFx;
+  /** Metros del rayo que viaja, y cuánto se quiebra. */
+  length: number; sway: number;
+}
+/** Lo que se ve antes de tirar. Sale de la espera que el arma ya tiene: no la cambia. */
+export interface ChargeFx {
+  /** `punta`: la energía converge en la boca. `horquilla`: un arco trepa entre las dos púas. */
+  style: 'punta' | 'horquilla';
+  /** Segundos antes de estar lista en que empieza a verse. */
+  time: number;
+  size: number;
+}
+/** Golpe de energía: chapa al rojo que gotea, o una descarga que se reparte por el robot. */
+export interface MeltFx {
+  burst: FlashFx;
+  /** Gotas de metal fundido, chispas y arcos que corren por la chapa. */
+  drops: number; sparks: number; crawl: number;
+  mark: number; scar: 'fundido' | 'rayo';
+  /** Cuánto sacude al que lo recibe. */
+  push: number; dust: number;
+}
 export interface WeaponFx {
-  category: 'ametralladora' | 'explosivo';
+  category: 'ametralladora' | 'explosivo' | 'energia';
+  energy?: EnergyFx;
+  charge?: ChargeFx;
+  melt?: MeltFx;
   tracer?: TracerFx;
   body?: BodyFx;
   blast?: BlastFx;
@@ -74,7 +104,7 @@ export interface WeaponFx {
   casing: boolean;
   /** `burst` es el golpe contra chapa y `chip` contra piedra. `mark`: metros de la marca. */
   impact?: { burst: FlashFx; chip: FlashFx; sparks: number; speed: number; mark: number; dust: number };
-  sound: { shot: SoundFx; robot: SoundFx; wall: SoundFx; /** Explosión: suena pegue donde pegue. */ blast?: SoundFx; /** Motor o silbido que viaja con el proyectil. */ fly?: SoundFx; /** Eco al soltar el gatillo. Tiene que entrar suave: con ataque parece otro disparo. */ tail?: SoundFx; casing?: SoundFx };
+  sound: { shot: SoundFx; robot: SoundFx; wall: SoundFx; /** Explosión: suena pegue donde pegue. */ blast?: SoundFx; /** Motor o silbido que viaja con el proyectil. */ fly?: SoundFx; /** Energía que se junta antes del tiro. */ charge?: SoundFx; /** Eco al soltar el gatillo. Tiene que entrar suave: con ataque parece otro disparo. */ tail?: SoundFx; casing?: SoundFx };
 }
 
 export const WEAPON_FX: Partial<Record<WeaponId, WeaponFx>> = {
@@ -188,6 +218,28 @@ export const WEAPON_FX: Partial<Record<WeaponId, WeaponFx>> = {
       blast: { file: 'mortero-explosion', vol: 0.9, pitch: 0.05, swing: 0.1, voices: 3, gap: 0.05, layers: [{ noise: 'lowpass', from: 1500, to: 55, len: 1.2, vol: 1.5 }, { tone: 'sine', from: 90, to: 24, len: 1, vol: 1.5 }] },
       robot: { file: 'explosivo-chapa', vol: 0.5, pitch: 0.1, swing: 0.12, voices: 3, gap: 0.06, layers: [{ tone: 'triangle', from: 320, to: 290, len: 0.4, vol: 0.5 }] },
       wall: { file: 'explosivo-cascotes', vol: 0.5, pitch: 0.1, swing: 0.2, voices: 3, gap: 0.08, layers: [{ noise: 'bandpass', q: 0.7, from: 1000, to: 350, len: 0.8, vol: 0.7 }] },
+    },
+  },
+  // Un solo tiro que pesa: silencio, energía que se junta y una línea blanca que parte la pantalla.
+  aguja: {
+    category: 'energia',
+    muzzle: { size: 5.4, life: 0.14, core: 0xffffff, mid: 0xc79bff, edge: 0x6a35e0, lift: 1.6, light: 170 },
+    punch: 0.9, casing: false, kick: 1.9,
+    charge: { style: 'punta', time: 1, size: 1.05 },
+    energy: {
+      beam: { life: 0.56 }, length: 0, sway: 0.75,
+      main: { width: 0.34, min: 0.0062, core: 0xfffaff, edge: 0x9a5cff, bright: 2.6 },
+      arc: { width: 0.055, min: 0.0016, core: 0xf4e8ff, edge: 0x8a4dff, bright: 2.2 },
+    },
+    melt: {
+      burst: { size: 3.4, life: 0.12, core: 0xffffff, mid: 0xffcf8a, edge: 0x8a4dff, lift: 0.6 },
+      drops: 11, sparks: 9, crawl: 4, mark: 1.45, scar: 'fundido', push: 0.75, dust: 0xcdbcae,
+    },
+    sound: {
+      charge: { file: 'aguja-carga', vol: 0.2, pitch: 0.03, swing: 0.08, voices: 3, gap: 0.25, layers: [{ tone: 'sawtooth', from: 220, to: 900, len: 0.95, vol: 0.18 }, { tone: 'sine', from: 440, to: 1800, len: 0.95, vol: 0.2 }] },
+      shot: { file: 'aguja-disparo', vol: 0.72, pitch: 0.04, swing: 0.08, voices: 4, gap: 0.05, layers: [{ noise: 'highpass', from: 5000, to: 900, len: 0.16, vol: 1.2 }, { tone: 'sine', from: 150, to: 34, len: 0.32, vol: 1.4 }, { tone: 'sawtooth', from: 1500, to: 90, len: 0.6, vol: 0.3 }] },
+      robot: { file: 'aguja-chapa', vol: 0.5, pitch: 0.07, swing: 0.12, voices: 3, gap: 0.05, layers: [{ tone: 'triangle', from: 520, to: 500, len: 0.35, vol: 0.5 }, { noise: 'highpass', from: 4200, to: 2600, len: 0.5, vol: 0.4 }] },
+      wall: { file: 'aguja-piedra', vol: 0.36, pitch: 0.1, swing: 0.2, voices: 3, gap: 0.05, layers: [{ noise: 'bandpass', q: 0.8, from: 1300, to: 400, len: 0.2, vol: 1 }, { noise: 'highpass', from: 4000, to: 2600, len: 0.4, vol: 0.3 }] },
     },
   },
 };

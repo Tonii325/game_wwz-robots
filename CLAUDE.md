@@ -76,10 +76,11 @@ No hay modelos ni texturas de robots en archivos: todo se esculpe en código.
 ### Efectos y sonido
 
 - `client/weaponFx.ts` tiene los números de cada arma. Un arma que no figura ahí usa los efectos viejos, que están en `fx.ts` y `audio.ts`.
-- `client/render/fx.ts` coordina; cada cosa vive en su módulo (`flashes`, `tracers`, `particles`, `shells`, `marks`, `billows` para fuego y humo con volumen, `bodies` para los proyectiles), sale en una llamada de dibujo y usa memoria reservada una sola vez. No crear objetos ni luces por disparo.
+- `client/render/fx.ts` coordina; cada cosa vive en su módulo (`flashes`, `tracers`, `particles`, `shells`, `marks`, `billows` para fuego y humo con volumen, `bodies` para los proyectiles, `bolts` para haces y electricidad), sale en una llamada de dibujo y usa memoria reservada una sola vez. No crear objetos ni luces por disparo.
 - El servidor calcula los impactos contra un cilindro; `client/render/surface.ts` busca la chapa visible más cercana. Es sólo visual.
 - Un material nuevo por arma o por pieza sale caro: preferir marcar vértices, como hace `heatable` con los caños.
 - `stage.ts`: el bloom existe sólo en calidad alta. Si bajan los FPS, `watch()` reduce efectos, después el filtro de pintura y al final la resolución.
+- La carga de las armas de energía (`charge` en `battle.ts`) sale del tiempo desde el último tiro de cada cañón. Es dibujo: no cambia la espera ni delata a un robot en la niebla.
 - Mirar cada efecto también desde la cámara del jugador: los tiros propios se ven de punta, y ahí una estela linda de costado puede tapar al blanco.
 - Las grabaciones van en `client/sonidos/<file>-N.ogg`, se cargan solas y se anotan en `CREDITOS.md`. Si faltan, suena la versión sintetizada.
 
